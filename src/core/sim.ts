@@ -44,6 +44,7 @@ export class Simulation {
   stepCount = 0;
   lastStepMs = 0;
   lastPlanMs = 0;
+  droppedObstacles: number[] = [];
   private rng: Rng;
 
   constructor(grid: Grid, options: SimOptions) {
@@ -108,6 +109,7 @@ export class Simulation {
     if (this.positions.includes(cell)) return 'a robot is standing there';
     if (this.layout.stations.includes(cell)) return 'that is a picking station';
     blockCell(this.grid, cell);
+    this.droppedObstacles.push(cell);
     this.tasks.removeCell(cell);
     return null;
   }
