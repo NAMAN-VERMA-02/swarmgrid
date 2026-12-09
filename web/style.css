@@ -212,7 +212,9 @@ input[type='range'] { width: 100%; accent-color: var(--amber); margin: 0; height
 .robot-card dd { margin: 0; font-family: 'IBM Plex Mono', monospace; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 860px) {
-  .app { grid-template-columns: 1fr; grid-template-rows: 58vh auto; height: auto; }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; }
+  /* The warehouses are ~2.5:1, so size the floor to the map instead of the viewport. */
+  .floor { height: calc(45vw + 120px); }
   .rail { border-left: 0; border-top: 1px solid var(--line); }
   .legend { flex-wrap: wrap; gap: 10px 14px; right: 12px; left: 12px; bottom: 10px; }
 }
