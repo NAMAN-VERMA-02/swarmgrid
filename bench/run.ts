@@ -17,6 +17,8 @@ const QUICK = process.argv.includes('--quick');
 const STEPS = QUICK ? 300 : 1000;
 const SEEDS = QUICK ? [1] : [1, 2, 3];
 const ROOT = new URL('../', import.meta.url);
+// Timing skips the first steps, where every new goal still needs its BFS distance map built.
+const WARMUP = 100;
 
 interface RunConfig {
   group: string;
@@ -73,6 +75,7 @@ function runOnce(config: RunConfig, seed: number): RunResult {
   let planMs = 0;
   for (let i = 0; i < STEPS; i++) {
     sim.step(); // throws on any vertex/edge conflict, so a finished run is a valid run
+    if (i < WARMUP) continue;
     stepMs.push(sim.lastStepMs);
     planMs += sim.lastPlanMs;
   }
@@ -85,9 +88,9 @@ function runOnce(config: RunConfig, seed: number): RunResult {
     steps: STEPS,
     deliveries,
     throughput: (deliveries * 1000) / STEPS,
-    msPerStep: stepMs.reduce((a, b) => a + b, 0) / STEPS,
-    msPerStepP95: stepMs[Math.floor(STEPS * 0.95)],
-    planMsPerStep: planMs / STEPS,
+    msPerStep: stepMs.reduce((a, b) => a + b, 0) / stepMs.length,
+    msPerStepP95: stepMs[Math.floor(stepMs.length * 0.95)],
+    planMsPerStep: planMs / stepMs.length,
     fallbackSteps: sim.planner.fallbackSteps,
     deadlockCycles: sim.monitor.deadlocksFound,
     detours: sim.monitor.detoursIssued,
@@ -137,7 +140,7 @@ function markdown(rows: Row[]): string {
     if (noRec) ablation.push(ablationRow(noRec, 'no deadlock recovery'));
   }
 
-  const machine = `${os.cpus()[0]?.model.trim()} · Node ${process.version} · ${STEPS} steps × ${SEEDS.length} seed(s) per row`;
+  const machine = `${os.cpus()[0]?.model.trim()} · Node ${process.version} · ${STEPS} steps × ${SEEDS.length} seed(s) per row · timing excludes the first ${WARMUP} steps`;
   return [
     `_Measured ${new Date().toISOString().slice(0, 10)} on ${machine}._`,
     '',
