@@ -9,22 +9,24 @@ import type { Grid } from './grid.ts';
  */
 export function assertValidStep(grid: Grid, before: Int32Array, after: Int32Array): void {
   if (before.length !== after.length) throw new Error('planner returned the wrong number of positions');
-  const robotBefore = new Map<number, number>();
-  for (let i = 0; i < before.length; i++) robotBefore.set(before[i], i);
+  // Typed arrays indexed by cell: this runs every step, so avoid hash maps.
+  const cells = grid.free.length;
+  const robotBefore = new Int32Array(cells).fill(-1);
+  for (let i = 0; i < before.length; i++) robotBefore[before[i]] = i;
 
-  const taken = new Map<number, number>();
+  const taken = new Int32Array(cells).fill(-1);
   for (let i = 0; i < after.length; i++) {
     const from = before[i];
     const to = after[i];
     if (!grid.free[to] && to !== from) throw new Error(`robot ${i} moved into blocked cell ${to}`);
     if (to !== from && !isNeighbor(grid, from, to)) throw new Error(`robot ${i} jumped from ${from} to ${to}`);
 
-    const other = taken.get(to);
-    if (other !== undefined) throw new Error(`vertex conflict: robots ${other} and ${i} both at cell ${to}`);
-    taken.set(to, i);
+    const other = taken[to];
+    if (other !== -1) throw new Error(`vertex conflict: robots ${other} and ${i} both at cell ${to}`);
+    taken[to] = i;
 
-    const occupant = robotBefore.get(to);
-    if (to !== from && occupant !== undefined && after[occupant] === from) {
+    const occupant = robotBefore[to];
+    if (to !== from && occupant !== -1 && after[occupant] === from) {
       throw new Error(`edge conflict: robots ${i} and ${occupant} swapped cells ${from} and ${to}`);
     }
   }

@@ -34,6 +34,8 @@ export class TaskManager {
   readonly deliveries: number[] = []; // step number of every delivery
   readonly waitTimes: number[] = []; // steps from order creation to delivery
   cancelled = 0;
+  private lastArrival: Int32Array; // last step each robot reached a pickup or a station
+  private longestGapSeen = 0;
   private grid: Grid;
   private layout: Layout;
   private rng: Rng;
@@ -48,6 +50,7 @@ export class TaskManager {
     this.policy = policy;
     this.rng = rng;
     this.active = new Array(robotCount).fill(null);
+    this.lastArrival = new Int32Array(robotCount);
     this.stationLoad = new Map(layout.stations.map((s) => [s, 0]));
     // Orders waiting in the pool: as many as robots, capped by how many pods exist.
     this.poolSize = Math.min(robotCount, Math.floor(layout.pods.length / 2));
@@ -62,6 +65,13 @@ export class TaskManager {
     return Int32Array.from(positions, (cell, robot) => this.goalOf(robot) ?? cell);
   }
 
+  /** Longest stretch any robot has gone without reaching a pickup or station (a starvation / deadlock signal). */
+  longestGap(step: number): number {
+    let gap = this.longestGapSeen;
+    for (const last of this.lastArrival) gap = Math.max(gap, step - last);
+    return gap;
+  }
+
   goalOf(robot: number): number | null {
     const task = this.active[robot];
     if (!task) return null;
@@ -72,6 +82,8 @@ export class TaskManager {
     for (let robot = 0; robot < positions.length; robot++) {
       const task = this.active[robot];
       if (!task || positions[robot] !== this.goalOf(robot)) continue;
+      this.longestGapSeen = Math.max(this.longestGapSeen, step - this.lastArrival[robot]);
+      this.lastArrival[robot] = step;
       if (!task.carrying) {
         task.carrying = true;
         continue;
@@ -145,22 +157,32 @@ export class TaskManager {
 
   /** Global greedy matching on Manhattan distance: sort all (robot, order) pairs, take the closest free pair. */
   private assignNearest(idle: number[], positions: Int32Array): void {
-    const pairs: [number, number, number][] = [];
-    for (const robot of idle) {
-      for (let t = 0; t < this.open.length; t++) {
-        pairs.push([manhattan(this.grid, positions[robot], this.open[t].pickup), robot, t]);
+    const orders = this.open.length;
+    const pairCount = idle.length * orders;
+    // Pack (distance, robot slot, order slot) into one number so a plain typed-array
+    // sort orders the pairs; no per-pair objects, which kept the garbage collector busy.
+    const keys = new Float64Array(pairCount);
+    for (let r = 0; r < idle.length; r++) {
+      const from = positions[idle[r]];
+      for (let t = 0; t < orders; t++) {
+        keys[r * orders + t] = manhattan(this.grid, from, this.open[t].pickup) * pairCount + r * orders + t;
       }
     }
-    pairs.sort((x, y) => x[0] - y[0]);
-    const robotDone = new Set<number>();
-    const taskDone = new Set<number>();
-    for (const [, robot, t] of pairs) {
-      if (robotDone.has(robot) || taskDone.has(t)) continue;
-      robotDone.add(robot);
-      taskDone.add(t);
-      this.give(robot, this.open[t]);
+    keys.sort();
+    const robotDone = new Uint8Array(idle.length);
+    const orderDone = new Uint8Array(orders);
+    let assigned = 0;
+    for (let k = 0; k < pairCount && assigned < idle.length && assigned < orders; k++) {
+      const slot = keys[k] % pairCount;
+      const r = Math.floor(slot / orders);
+      const t = slot % orders;
+      if (robotDone[r] || orderDone[t]) continue;
+      robotDone[r] = 1;
+      orderDone[t] = 1;
+      assigned++;
+      this.give(idle[r], this.open[t]);
     }
-    this.open = this.open.filter((_, t) => !taskDone.has(t));
+    this.open = this.open.filter((_, t) => !orderDone[t]);
   }
 
   private give(robot: number, task: Task): void {

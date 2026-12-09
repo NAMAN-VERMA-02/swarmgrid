@@ -33,7 +33,8 @@ export function bfsFrom(grid: Grid, goal: number, queue: Int32Array): Uint16Arra
  */
 export class DistanceCache {
   private grid: Grid;
-  private maps = new Map<number, Uint16Array>();
+  private maps = new Map<number, { dist: Uint16Array; lastUsed: number }>();
+  private clock = 0;
   private queue: Int32Array;
   private capacity: number;
   private gridVersion: number;
@@ -50,16 +51,26 @@ export class DistanceCache {
     if (this.gridVersion !== this.grid.version) this.clear();
     const hit = this.maps.get(goal);
     if (hit) {
-      // Re-insert so Map iteration order doubles as least-recently-used order.
-      this.maps.delete(goal);
-      this.maps.set(goal, hit);
-      return hit;
+      hit.lastUsed = ++this.clock; // a stamp, not a re-insert: hits happen ~1500 times per step
+      return hit.dist;
     }
     this.misses++;
+    if (this.maps.size >= this.capacity) this.evictLeastRecent();
     const dist = bfsFrom(this.grid, goal, this.queue);
-    this.maps.set(goal, dist);
-    if (this.maps.size > this.capacity) this.maps.delete(this.maps.keys().next().value!);
+    this.maps.set(goal, { dist, lastUsed: ++this.clock });
     return dist;
+  }
+
+  private evictLeastRecent(): void {
+    let oldest = -1;
+    let oldestStamp = Infinity;
+    for (const [goal, entry] of this.maps) {
+      if (entry.lastUsed < oldestStamp) {
+        oldestStamp = entry.lastUsed;
+        oldest = goal;
+      }
+    }
+    this.maps.delete(oldest);
   }
 
   clear(): void {
