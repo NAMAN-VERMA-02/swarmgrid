@@ -7,7 +7,8 @@ export interface PlanContext {
   grid: Grid;
   dist: DistanceCache;
   positions: Int32Array; // current cell of each robot (all distinct)
-  goals: Int32Array; // cell each robot is heading to right now
+  goals: Int32Array; // cell each robot is heading to right now (may be a temporary detour)
+  taskGoals?: Int32Array; // the real order goals; priorities reset only on reaching these
   rng: Rng;
 }
 
@@ -30,7 +31,11 @@ export interface Planner {
  * has not reached its goal, and drops back to its small unique tie-breaker when it
  * does. Robots that have waited longest therefore get to push others aside.
  */
-export function updatePriorities(priority: Float64Array, positions: Int32Array, goals: Int32Array): void {
+export function updatePriorities(priority: Float64Array, ctx: PlanContext): void {
+  // Reaching a detour goal must not reset priority, or the robots that waited longest
+  // (the ones that get detours) would lose their right of way exactly when they need it.
+  const { positions } = ctx;
+  const goals = ctx.taskGoals ?? ctx.goals;
   for (let i = 0; i < priority.length; i++) {
     if (positions[i] === goals[i]) priority[i] -= Math.floor(priority[i]);
     else priority[i] += 1;

@@ -34,7 +34,7 @@ export class PrioritizedPlanner implements Planner {
   }
 
   plan(ctx: PlanContext): Int32Array {
-    updatePriorities(this.priority, ctx.positions, ctx.goals);
+    updatePriorities(this.priority, ctx);
     const order = byPriority(this.priority);
 
     for (let attempt = 0; attempt <= this.restarts; attempt++) {

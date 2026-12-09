@@ -42,7 +42,7 @@ export class PIBTPlanner implements Planner {
     const { positions, goals } = ctx;
     this.ctx = ctx;
     this.goalDist = Array.from(goals, (g) => ctx.dist.get(g));
-    updatePriorities(this.priority, positions, goals);
+    updatePriorities(this.priority, ctx);
 
     this.next.fill(NONE);
     for (let i = 0; i < positions.length; i++) this.occupiedNow[positions[i]] = i;

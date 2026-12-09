@@ -40,6 +40,7 @@ export class Simulation {
   positions: Int32Array;
   previous: Int32Array;
   goals: Int32Array;
+  taskGoals: Int32Array;
   stepCount = 0;
   lastStepMs = 0;
   lastPlanMs = 0;
@@ -58,6 +59,7 @@ export class Simulation {
     this.positions = Int32Array.from(starts.slice(0, robots));
     this.previous = this.positions.slice();
     this.goals = this.positions.slice();
+    this.taskGoals = this.positions.slice();
 
     this.planner = makePlanner(grid, this.options, this.rng);
     this.tasks = new TaskManager(grid, this.layout, robots, this.options.assignment, this.rng);
@@ -66,10 +68,10 @@ export class Simulation {
 
   step(): void {
     const started = performance.now();
-    const taskGoals = this.tasks.update(this.stepCount, this.positions, this.dist);
+    this.taskGoals = this.tasks.update(this.stepCount, this.positions, this.dist);
     this.goals = this.options.recovery
-      ? this.monitor.update(this.stepCount, this.grid, this.positions, taskGoals, this.dist, this.rng)
-      : taskGoals;
+      ? this.monitor.update(this.stepCount, this.grid, this.positions, this.taskGoals, this.dist, this.rng)
+      : this.taskGoals;
 
     const planStarted = performance.now();
     const next = this.planner.plan(this.context());
@@ -83,7 +85,7 @@ export class Simulation {
   }
 
   context(): PlanContext {
-    return { grid: this.grid, dist: this.dist, positions: this.positions, goals: this.goals, rng: this.rng };
+    return { grid: this.grid, dist: this.dist, positions: this.positions, goals: this.goals, taskGoals: this.taskGoals, rng: this.rng };
   }
 
   intendedPath(robot: number): number[] {
