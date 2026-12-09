@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>swarmgrid · lifelong multi-robot path finding</title>
+    <meta name="description" content="Hundreds of warehouse robots carrying shelf pods to picking stations without colliding: PIBT, prioritized planning and CBS on MovingAI warehouse maps." />
+  </head>
+  <body>
+    <div class="app">
+      <main class="floor" aria-label="Warehouse floor">
+        <canvas id="floor" aria-label="Warehouse grid with moving robots. Click a robot to see its planned path."></canvas>
+        <div class="legend" aria-hidden="true">
+          <span><i class="dot robot"></i>to pod</span>
+          <span><i class="dot carrying"></i>carrying pod</span>
+          <span><i class="dot detour"></i>on detour</span>
+          <span><i class="sq station"></i>picking station</span>
+          <span><i class="sq dropped"></i>dropped obstacle</span>
+        </div>
+        <p class="toast" id="toast" role="status" aria-live="polite"></p>
+      </main>
+
+      <aside class="rail">
+        <header class="brand">
+          <h1>swarmgrid</h1>
+          <p>Lifelong multi-robot path finding on MovingAI warehouse maps.</p>
+        </header>
+
+        <section class="group" aria-labelledby="run-h">
+          <h2 id="run-h">Run</h2>
+          <div class="transport">
+            <button id="play" class="btn primary" type="button" aria-pressed="true">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path class="ic-pause" d="M4.5 3v10M11.5 3v10" /><path class="ic-play" d="M5 3.2v9.6L12.6 8z" /></svg>
+              <span>Pause</span>
+            </button>
+            <button id="stepBtn" class="btn" type="button" title="Advance one timestep">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.2v9.6L10 8zM12.5 3v10" /></svg>
+              <span>Step</span>
+            </button>
+            <button id="reset" class="btn" type="button" title="Restart with the current settings">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v2.8h2.8" /></svg>
+              <span>Reset</span>
+            </button>
+          </div>
+
+          <label class="field">
+            <span class="field-row"><span>Map</span></span>
+            <select id="map">
+              <option value="warehouse-10-20-10-2-1">warehouse-10-20-10-2-1 · 161×63</option>
+              <option value="warehouse-10-20-10-2-2">warehouse-10-20-10-2-2 · 170×84</option>
+              <option value="warehouse-20-40-10-2-1">warehouse-20-40-10-2-1 · 321×123</option>
+            </select>
+          </label>
+
+          <fieldset class="field">
+            <legend class="field-row"><span>Algorithm</span></legend>
+            <div class="segmented" id="algorithm">
+              <label><input type="radio" name="algorithm" value="pibt" checked /><span>PIBT</span></label>
+              <label><input type="radio" name="algorithm" value="pp" /><span>Prioritized</span></label>
+              <label><input type="radio" name="algorithm" value="cbs" /><span>CBS</span></label>
+            </div>
+          </fieldset>
+
+          <label class="field">
+            <span class="field-row"><span>Robots</span><output id="robotsOut">300</output></span>
+            <input id="robots" type="range" min="10" max="800" step="10" value="300" />
+            <small id="robotsNote" class="note"></small>
+          </label>
+
+          <label class="field">
+            <span class="field-row"><span>Speed</span><output id="speedOut">12 steps/s</output></span>
+            <input id="speed" type="range" min="1" max="40" step="1" value="12" />
+          </label>
+
+          <fieldset class="field">
+            <legend class="field-row"><span>Order assignment</span></legend>
+            <div class="segmented" id="assignment">
+              <label><input type="radio" name="assignment" value="nearest" checked /><span>Nearest</span></label>
+              <label><input type="radio" name="assignment" value="fifo" /><span>FIFO</span></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="field-row"><span>Click on the floor to</span></legend>
+            <div class="segmented" id="tool">
+              <label><input type="radio" name="tool" value="inspect" checked /><span>Inspect robot</span></label>
+              <label><input type="radio" name="tool" value="obstacle" /><span>Drop obstacle</span></label>
+            </div>
+          </fieldset>
+        </section>
+
+        <section class="group" aria-labelledby="live-h">
+          <h2 id="live-h">Live</h2>
+          <dl class="stats">
+            <div><dt>Timestep</dt><dd id="sStep">0</dd></div>
+            <div><dt>Deliveries</dt><dd id="sDeliveries">0</dd></div>
+            <div><dt>Throughput</dt><dd><span id="sThroughput">0</span><small> / 1k steps</small></dd></div>
+            <div><dt>Step time</dt><dd><span id="sMs">0.0</span><small> ms</small></dd></div>
+            <div><dt>Deadlock cycles</dt><dd id="sDeadlocks">0</dd></div>
+            <div><dt>All-wait steps</dt><dd id="sFallback">0</dd></div>
+          </dl>
+          <figure class="chart">
+            <canvas id="chart" aria-label="Throughput over time"></canvas>
+            <figcaption>Deliveries per 1,000 steps, rolling 200-step window</figcaption>
+          </figure>
+        </section>
+
+        <section class="group inspector" aria-labelledby="robot-h">
+          <h2 id="robot-h">Robot</h2>
+          <p id="robotInfo" class="muted">Click a robot on the floor to follow it and see its planned path.</p>
+        </section>
+      </aside>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
