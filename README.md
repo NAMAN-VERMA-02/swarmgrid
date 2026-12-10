@@ -31,6 +31,9 @@ reroute on the next step; orders that became unreachable are cancelled. Space pa
 
 ## How it works
 
+![swarmgrid pipeline drawn as a sea voyage: TaskManager → Deadlock → Planner → Validator → Sim state → Canvas UI](docs/pipeline.svg)
+
+
 ```mermaid
 flowchart LR
     T[TaskManager<br/>order pool, nearest/FIFO assignment,<br/>station load balancing] -->|task goals| D[DeadlockMonitor<br/>stuck detection, wait-for cycles,<br/>detour goals]
