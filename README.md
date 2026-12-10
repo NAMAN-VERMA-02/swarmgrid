@@ -31,7 +31,7 @@ reroute on the next step; orders that became unreachable are cancelled. Space pa
 
 ## How it works
 
-![swarmgrid pipeline drawn as a sea voyage: TaskManager → Deadlock → Planner → Validator → Sim state → Canvas UI](docs/pipeline.svg)
+![swarmgrid pipeline drawn as a 3D night city: TaskManager → Deadlock → Planner → Validator → Sim state → Canvas UI](docs/pipeline.svg)
 
 
 ```mermaid
