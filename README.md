@@ -15,8 +15,6 @@ an order it gets a new one, so the planner never "solves" the problem, it keeps 
 
 ![swarmgrid 3D view: 300 robots carrying blue pods to glowing picking stations on warehouse-10-20-10-2-1](docs/screenshot.jpg)
 
-<!-- TODO: record docs/demo.gif (about 8 s of the overview with the Battery toggle on: pods lifted, carried, a robot charging), then uncomment the line below. -->
-<!-- ![swarmgrid in motion: robots lift blue pods, carry them to picking stations, and one pulls into a charging bay](docs/demo.gif) -->
 
 The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 robots and ~8k rack cells are a handful of draw calls; orbit, zoom, click a robot and *Follow* it) and the original **2D view** for reading the whole map at once.
 
@@ -32,7 +30,7 @@ The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 r
 ```bash
 npm install
 npm run dev        # UI at http://localhost:5173
-npm test           # 22 tests, including dense conflict checks for all three solvers
+npm test           # 28 tests, including dense conflict checks for all three solvers
 npm run bench      # full benchmark (~10 min); rewrites results/ and the table below
 node bench/run.ts --quick   # 1-minute smoke run
 ```
@@ -58,7 +56,7 @@ flowchart LR
     PIBT & PP & CBS -->|next positions| V[assertValidStep<br/>no vertex / edge conflicts]
     V --> S[(Simulation state)]
     S --> T
-    S --> UI[Canvas renderer<br/>interpolated motion + trails]
+    S --> UI[Browser UI<br/>three.js 3D + 2D canvas]
 ```
 
 Each timestep runs one loop:
@@ -88,7 +86,7 @@ Each timestep runs one loop:
 
 ### Why TypeScript, not Rust→WASM
 
-The brief asked for 500 robots in real time and for me to justify the language with a measurement.
+I wanted 500 robots in real time, and picked the language by measuring instead of guessing.
 PIBT steps 500 robots in **1.48 ms** (mean, p95 2.88 ms) on a laptop i3-1215U, and 1000 robots
 on the 170×84 map in 2.84 ms: under a fifth of a 16 ms frame. WASM would mainly speed up the
 prioritized baseline, and it would cost a second toolchain plus a JS↔WASM copy of all positions
