@@ -134,6 +134,11 @@ export class Floor3DRenderer {
     return this.rig.setPov(pov, robotId, done);
   }
 
+  /** Pointer over the title screen, -1..1 on each axis. */
+  setDrift(x: number, y: number): void {
+    this.rig.drift.set(x, y);
+  }
+
   skipShift(): void {
     this.rig.skipShift();
   }

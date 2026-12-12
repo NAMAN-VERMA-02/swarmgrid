@@ -25,13 +25,24 @@
         <canvas id="floor" aria-label="Warehouse grid with moving robots. Click a robot to see its planned path."></canvas>
 
         <section class="shift" id="shift" aria-labelledby="shift-h" hidden>
-          <h2 id="shift-h">You work here now.</h2>
-          <p class="lede">You are a picker. You never walk the aisles: the shelves come to you, carried by hundreds of robots that share the same narrow floor and never touch.</p>
-          <p class="tip">Night shift, Fulfilment Centre 7 · <span id="clock">06:00</span> · sound on</p>
-          <div class="shift-actions">
-            <button class="btn primary big" id="clockIn" type="button">Clock in</button>
-            <button class="link" id="skipShift" type="button">Skip to the simulation</button>
+          <header class="bar top">
+            <span class="mark">swarmgrid</span>
+            <span>Fulfilment Centre 7 · night shift · sound on</span>
+          </header>
+          <div class="shift-body">
+            <h2 id="shift-h"><span class="line"><span>You work</span></span><span class="line"><span>here now.</span></span></h2>
+            <p class="lede">You are a picker. You never walk the aisles: the shelves come to you, carried by hundreds of robots that share the same narrow floor and never touch.</p>
+            <div class="shift-actions">
+              <button class="punch" id="clockIn" type="button"><span class="punch-label">Clock in</span><span class="punch-time" id="clock">06:00</span></button>
+              <button class="link" id="skipShift" type="button">Skip to the simulation</button>
+            </div>
           </div>
+          <footer class="bar bottom" aria-label="Live from the floor behind this screen">
+            <span><b id="liveRobots">300</b> robots on the floor</span>
+            <span><b id="liveSteps">0</b> steps planned</span>
+            <span><b id="liveDeliveries">0</b> pods delivered</span>
+            <span title="Every step is checked; a collision would stop the simulation with an error."><b>0</b> collisions</span>
+          </footer>
         </section>
         <p class="caption" id="caption" role="status" aria-live="polite"></p>
         <aside class="lore" id="lore" role="dialog" aria-labelledby="lore-h" hidden>

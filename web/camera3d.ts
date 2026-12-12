@@ -21,6 +21,9 @@ export class CameraRig {
   follow = false;
   /** The visitor fly-in shows the roof for its first seconds. */
   showRoof = false;
+  /** Pointer position over the title screen, -1..1 on each axis; the waiting drift leans toward it. */
+  readonly drift = new THREE.Vector2();
+  private driftNow = new THREE.Vector2();
   sim!: Simulation;
   exterior?: Exterior;
   workerMeshes: THREE.InstancedMesh[] = [];
@@ -227,10 +230,11 @@ export class CameraRig {
 
   private runShift(now: number): void {
     if (this.waitingForShift) {
-      // Slow orbit behind the clock-in screen.
-      const a = now / 26000;
+      // Slow orbit behind the clock-in screen, leaning a little toward the pointer.
+      this.driftNow.lerp(this.drift, 0.04);
+      const a = now / 26000 + this.driftNow.x * 0.18;
       const r = this.home.pos.distanceTo(this.home.target) * 1.15;
-      this.camera.position.set(this.home.target.x + Math.sin(a) * r * 0.6, r * 0.75, this.home.target.z + Math.cos(a) * r * 0.6);
+      this.camera.position.set(this.home.target.x + Math.sin(a) * r * 0.6, r * (0.75 - this.driftNow.y * 0.06), this.home.target.z + Math.cos(a) * r * 0.6);
       this.camera.lookAt(this.home.target);
       return;
     }

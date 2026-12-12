@@ -125,6 +125,12 @@ function frame(now: number): void {
 const number = new Intl.NumberFormat('en-US');
 
 function updatePanels(): void {
+  if (!$('shift').hidden) {
+    // The title screen's bottom bar: real numbers from the simulation running behind it.
+    $('liveRobots').textContent = number.format(sim.positions.length);
+    $('liveSteps').textContent = number.format(sim.stepCount);
+    $('liveDeliveries').textContent = number.format(sim.tasks.deliveries.length);
+  }
   $('sStep').textContent = number.format(sim.stepCount);
   $('sDeliveries').textContent = number.format(sim.tasks.deliveries.length);
   $('sThroughput').textContent = number.format(Math.round(sim.throughput(200)));
@@ -351,7 +357,7 @@ function endShift(): void {
 function clockIn(): void {
   ambience.start();
   $('shift').classList.add('leaving');
-  window.setTimeout(() => ($('shift').hidden = true), 600);
+  window.setTimeout(() => ($('shift').hidden = true), 900); // after the bars and headline have slid out
   const station = renderer3d!.playShift(endShift);
   const robots = sim.positions.length;
   const lines: [number, string][] = [
@@ -364,6 +370,12 @@ function clockIn(): void {
 }
 
 $('clockIn').addEventListener('click', clockIn);
+if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  $('shift').addEventListener('pointermove', (e) => {
+    const box = $('shift').getBoundingClientRect();
+    renderer3d?.setDrift(((e.clientX - box.left) / box.width) * 2 - 1, ((e.clientY - box.top) / box.height) * 2 - 1);
+  });
+}
 $('skipShift').addEventListener('click', () => {
   renderer3d?.skipShift();
   endShift();
