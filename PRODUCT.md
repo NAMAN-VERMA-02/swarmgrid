@@ -1,7 +1,5 @@
 # swarmgrid: product context
 
-_Written from the project brief alone; Naman was not available for the init interview.
-Items marked (assumed) are inferences to confirm._
 
 - **What it is:** a lifelong multi-agent path finding simulator for a Kiva-style warehouse.
   Robots fetch shelf pods and carry them to picking stations without colliding.

@@ -11,6 +11,8 @@ an order it gets a new one, so the planner never "solves" the problem, it keeps 
 - Every step is checked: a vertex or edge conflict throws. Benchmarks ran 1000 steps × 3 seeds
   per row on the MovingAI warehouse maps with zero conflicts.
 
+**Live demo:** https://naman-verma-02.github.io/swarmgrid/ (everything runs in your browser)
+
 ![swarmgrid UI: 300 robots on warehouse-10-20-10-2-1, one robot's planned route highlighted](docs/screenshot.jpg)
 
 ## Run it
