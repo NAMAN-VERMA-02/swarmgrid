@@ -13,7 +13,14 @@ an order it gets a new one, so the planner never "solves" the problem, it keeps 
 
 **Live demo:** https://naman-verma-02.github.io/swarmgrid/ (everything runs in your browser)
 
-![swarmgrid UI: 300 robots on warehouse-10-20-10-2-1, one robot's planned route highlighted](docs/screenshot.jpg)
+![swarmgrid 3D view: 300 robots carrying blue pods to glowing picking stations on warehouse-10-20-10-2-1](docs/screenshot.jpg)
+
+The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 robots and ~8k rack cells are a handful of draw calls; orbit, zoom, click a robot and *Follow* it) and the original **2D view** for reading the whole map at once.
+
+- **Clock in:** the page opens as your shift. The camera starts at a picker's eye height while robots bring pods to your station, then cranes up to show the whole floor. Warehouse sound (hum, motor whir that follows how many robots move, a chime per delivery) is generated with Web Audio, no audio files.
+- **Points of view:** Overview, Picker (stand at a station), Robot (chase camera on one robot), Inspector (walk the catwalk), Visitor (start on the road, pass the loading docks, fly over the roof and in).
+- **Secrets:** five hidden things to click in the 3D world, each with a bit of lore about "The Hive".
+- The building shell, road, trucks, catwalk and charging bays are scenery. The simulation itself has no battery model, and the 3D view only draws what the planner decides.
 
 ## Run it
 
@@ -176,7 +183,7 @@ Prior work and how this repo relates to it: [docs/prior-art.md](docs/prior-art.m
 src/core/   grid, distance cache, PIBT, prioritized, CBS, tasks, deadlock monitor, validator, sim
 bench/      benchmark script (writes results/ and the README table)
 test/       node:test suites
-web/        UI: index.html, main.ts (controls), render.ts (canvas), chart.ts
+web/        UI: index.html, main.ts (controls), render3d.ts (three.js floor), render.ts (2D canvas), chart.ts
 maps/       MovingAI warehouse maps (Stern et al., SoCS 2019), unmodified
 ```
 
