@@ -2,16 +2,23 @@ import type { Simulation } from '../src/core/sim.ts';
 
 const TRAIL = 8; // remembered positions per robot
 
+// The same warm daylight palette as style.css and the 3D view.
 const COLORS = {
-  shelf: '#2b3540',
-  shelfEdge: '#36424f',
-  wall: '#1a222b',
-  aisleDot: 'rgba(154, 168, 182, 0.09)',
-  station: '#3fd0c0',
-  robot: '#f5a524',
-  carrying: '#3fd0c0',
-  detour: '#b59cff',
-  path: '#ffd27a',
+  floor: '#e6dccb', // sand
+  shelf: '#a6c4a9', // sage racks
+  shelfEdge: '#c4dbc6',
+  wall: '#8c867c',
+  aisleDot: 'rgba(90, 85, 77, 0.16)',
+  station: '#1f9c7c',
+  bay: '#5dd39a',
+  robot: '#fff4e6', // cream shell; status shows in the outline
+  outline: '#2e2a35',
+  driving: '#e8664f', // coral
+  carrying: '#1f9c7c',
+  detour: '#6a4cc9',
+  charging: '#5dd39a',
+  pod: '#6ea4ea',
+  path: '#e8664f',
   dropped: '#ff6b5e',
 };
 
@@ -71,7 +78,8 @@ export class FloorRenderer {
     layer.height = this.canvas.height;
     const g = layer.getContext('2d')!;
     const s = this.cell * this.dpr;
-    g.clearRect(0, 0, layer.width, layer.height);
+    g.fillStyle = COLORS.floor;
+    g.fillRect(0, 0, layer.width, layer.height);
 
     for (let y = 0; y < grid.height; y++) {
       for (let x = 0; x < grid.width; x++) {
@@ -95,6 +103,12 @@ export class FloorRenderer {
     g.fillStyle = COLORS.dropped;
     for (const c of this.sim.droppedObstacles) {
       g.fillRect((c % grid.width) * s + s * 0.08, Math.floor(c / grid.width) * s + s * 0.08, s * 0.84, s * 0.84);
+    }
+
+    if (this.sim.power) {
+      g.strokeStyle = COLORS.bay;
+      g.lineWidth = Math.max(1, s * 0.1);
+      for (const b of this.sim.bays) g.strokeRect((b % grid.width) * s + s * 0.15, Math.floor(b / grid.width) * s + s * 0.15, s * 0.7, s * 0.7);
     }
 
     g.strokeStyle = COLORS.station;
@@ -139,22 +153,26 @@ export class FloorRenderer {
     if (path && selected >= 0) this.drawPath(path, selected, robotX(selected), robotY(selected), now);
 
     const radius = Math.max(1.5, s * 0.38);
+    ctx.lineWidth = Math.max(1, s * 0.12);
     for (let i = 0; i < cur.length; i++) {
       const x = robotX(i);
       const y = robotY(i);
-      ctx.fillStyle = this.colorOf(i);
+      // Cream body, status-coloured rim (a thin dark one when cells are too small to read colour).
+      ctx.fillStyle = s > 4 ? COLORS.robot : this.colorOf(i);
+      ctx.strokeStyle = this.colorOf(i);
       ctx.beginPath();
       ctx.arc(x, y, radius, 0, Math.PI * 2);
       ctx.fill();
+      if (s > 4) ctx.stroke();
       if (sim.tasks.active[i]?.carrying && s > 6) {
         // The pod riding on top of the robot.
-        ctx.fillStyle = '#0b0f14';
+        ctx.fillStyle = COLORS.pod;
         ctx.fillRect(x - radius * 0.45, y - radius * 0.45, radius * 0.9, radius * 0.9);
       }
     }
 
     if (selected >= 0) {
-      ctx.strokeStyle = '#ffffff';
+      ctx.strokeStyle = COLORS.outline;
       ctx.lineWidth = Math.max(1.5, s * 0.12);
       ctx.beginPath();
       ctx.arc(robotX(selected), robotY(selected), radius + s * 0.3, 0, Math.PI * 2);
@@ -190,8 +208,9 @@ export class FloorRenderer {
   }
 
   private colorOf(robot: number): string {
+    if (this.sim.power?.isCharging(robot, this.sim.positions)) return COLORS.charging;
     if (this.sim.monitor.isOnDetour(robot)) return COLORS.detour;
-    return this.sim.tasks.active[robot]?.carrying ? COLORS.carrying : COLORS.robot;
+    return this.sim.tasks.active[robot]?.carrying ? COLORS.carrying : COLORS.driving;
   }
 
   cellAtPixel(x: number, y: number): number {
