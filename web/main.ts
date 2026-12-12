@@ -251,11 +251,21 @@ function setPov(pov: Pov): void {
   if (pov === 'robot') {
     selected = ridden;
     updateRobotPanel();
-    toast(`Riding robot #${ridden}. Press Esc to get off.`);
-  } else if (pov === 'inspector') toast('Walking the catwalk. Press Esc to come down.');
-  else if (pov === 'picker') toast('Your station. The shelves come to you.');
+  }
+  // The camera flies to the new view; a caption names where you landed, then fades.
+  const lines: Record<Pov, string> = {
+    overview: 'The whole floor. Drag to orbit, scroll to zoom.',
+    picker: 'Your station. The shelves come to you.',
+    robot: `Riding robot #${ridden}. Press Esc to get off.`,
+    inspector: 'Walking the catwalk. Press Esc to come down.',
+    visitor: 'Arriving from the road.',
+  };
+  caption(lines[pov]);
+  clearTimeout(povCaptionTimer);
+  povCaptionTimer = window.setTimeout(() => caption(''), 3600);
   $('follow').setAttribute('aria-pressed', 'false');
 }
+let povCaptionTimer = 0;
 $('pov').addEventListener('change', () => setPov(radio('pov') as Pov));
 $('resetView').addEventListener('click', () => {
   setPov('overview');

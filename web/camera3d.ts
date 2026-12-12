@@ -8,6 +8,8 @@ export type Pov = 'overview' | 'picker' | 'robot' | 'inspector' | 'visitor';
 
 type Key = { t: number; pos: THREE.Vector3; target: THREE.Vector3 };
 
+const FLY_MS = 1600; // camera flight between points of view
+
 /** The camera and everything that moves it: orbit controls, the opening swing, the clock-in shot and the points of view. */
 export class CameraRig {
   readonly camera = new THREE.PerspectiveCamera(38, 1, 0.1, 2000);
@@ -33,6 +35,10 @@ export class CameraRig {
   private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private shift: { keys: Key[]; start: number; done: () => void; roofUntil?: number } | null = null;
   private povLook = new THREE.Vector3();
+  /** Where the camera was when the point of view changed; it flies from here to the new view. */
+  private fly: { pos: THREE.Vector3; target: THREE.Vector3; start: number } | null = null;
+  private wantPos = new THREE.Vector3();
+  private wantTarget = new THREE.Vector3();
   private m = new THREE.Matrix4();
   private v = new THREE.Vector3();
 
@@ -61,6 +67,7 @@ export class CameraRig {
     // Look in from behind the left wall: the station row runs across the foreground with
     // its workers, and robots stream back into the rack field.
     const focusX = -width / 2 + Math.min(width / 2, span * 0.3);
+    this.fly = null;
     this.controls.target.set(focusX, 0, 0);
     const to = new THREE.Vector3(focusX - d * 0.62, d * 0.5, d * 0.22);
     const dWhole = whole / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
@@ -111,6 +118,7 @@ export class CameraRig {
     };
     this.controls.enabled = false;
     this.intro = null;
+    this.fly = null;
     return stationIndex + 1;
   }
 
@@ -150,11 +158,17 @@ export class CameraRig {
     this.showRoof = false;
     this.follow = false;
     this.pov = pov;
-    this.controls.enabled = pov === 'overview';
     this.povRobot = -1;
+    this.intro = null;
+    // Fly from wherever the camera is now; the visitor tour has its own path from the road.
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.fly = reduced || pov === 'visitor' ? null : { pos: this.camera.position.clone(), target: this.controls.target.clone(), start: performance.now() };
+    this.controls.enabled = pov === 'overview' && !this.fly;
     if (pov === 'overview') {
-      this.camera.position.copy(this.home.pos);
-      this.controls.target.copy(this.home.target);
+      if (!this.fly) {
+        this.camera.position.copy(this.home.pos);
+        this.controls.target.copy(this.home.target);
+      }
     } else if (pov === 'robot') {
       const n = this.sim.positions.length;
       // No robot selected: pick one that is carrying a pod, it has somewhere to go.
@@ -184,6 +198,8 @@ export class CameraRig {
   }
 
   private runPov(now: number): void {
+    const want = this.wantPos;
+    const look = this.wantTarget;
     if (this.pov === 'robot' && this.povRobot >= 0) {
       // Chase camera: just behind and above the robot, so you see it and the aisle ahead.
       // Smoothed, because PIBT robots stop and turn on a cell.
@@ -191,14 +207,20 @@ export class CameraRig {
       const fx = Math.sin(h);
       const fz = Math.cos(h);
       // Below rack height (1.5), so the racks become the walls of the aisle.
-      const want = this.v.set(this.povPos.x - fx * 1.7, 1.25, this.povPos.z - fz * 1.7);
-      if (this.povLook.lengthSq() === 0) this.camera.position.copy(want);
-      this.camera.position.lerp(want, 0.08);
-      const look = new THREE.Vector3(this.povPos.x + fx * 3, 0.4, this.povPos.z + fz * 3);
-      if (this.povLook.lengthSq() === 0) this.povLook.copy(look);
-      this.povLook.lerp(look, 0.1);
-      this.controls.target.copy(this.povLook);
-      this.camera.lookAt(this.povLook);
+      want.set(this.povPos.x - fx * 1.7, 1.25, this.povPos.z - fz * 1.7);
+      look.set(this.povPos.x + fx * 3, 0.4, this.povPos.z + fz * 3);
+      if (this.fly) this.povLook.copy(look); // so the chase smoothing starts where the flight ends
+      else {
+        if (this.povLook.lengthSq() === 0) {
+          this.camera.position.copy(want);
+          this.povLook.copy(look);
+        }
+        this.camera.position.lerp(want, 0.08);
+        this.povLook.lerp(look, 0.1);
+        this.controls.target.copy(this.povLook);
+        this.camera.lookAt(this.povLook);
+        return;
+      }
     } else if (this.pov === 'inspector' && this.exterior) {
       // Walk the catwalk end to end and back, about 1.6 cells a second.
       const len = this.sim.grid.width - 6;
@@ -207,18 +229,39 @@ export class CameraRig {
       const dir = s < len ? 1 : -1;
       const x = -this.sim.grid.width / 2 + 3 + along;
       const { catwalkY, catwalkZ } = this.exterior;
-      this.camera.position.set(x, catwalkY + 1.65, catwalkZ);
-      this.controls.target.set(x + dir * 7, 0, catwalkZ + 6 + Math.sin(now / 4000) * 3);
-      this.camera.lookAt(this.controls.target);
+      want.set(x, catwalkY + 1.65, catwalkZ);
+      look.set(x + dir * 7, 0, catwalkZ + 6 + Math.sin(now / 4000) * 3);
     } else if (this.pov === 'picker') {
       const p = this.pickerPose();
-      this.camera.position.copy(p.pos);
-      this.controls.target.copy(p.target);
-      this.camera.lookAt(p.target);
+      want.copy(p.pos);
+      look.copy(p.target);
+    } else if (this.pov === 'overview' && this.fly) {
+      want.copy(this.home.pos);
+      look.copy(this.home.target);
+    } else return;
+
+    if (this.fly) {
+      // Ease from the old view to the moving new one, arcing up on long flights.
+      const u = Math.min(1, (now - this.fly.start) / FLY_MS);
+      const e = u * u * u * (u * (u * 6 - 15) + 10); // smootherstep
+      const lift = Math.min(14, this.fly.pos.distanceTo(want) * 0.25);
+      this.camera.position.lerpVectors(this.fly.pos, want, e);
+      this.camera.position.y += Math.sin(e * Math.PI) * lift;
+      this.controls.target.lerpVectors(this.fly.target, look, e);
+      this.camera.lookAt(this.controls.target);
+      if (u >= 1) {
+        this.fly = null;
+        this.controls.enabled = this.pov === 'overview';
+      }
+      return;
     }
+    this.camera.position.copy(want);
+    this.controls.target.copy(look);
+    this.camera.lookAt(look);
   }
 
   skipShift(): void {
+    this.fly = null;
     if (!this.shift) {
       this.waitingForShift = false;
       this.camera.position.copy(this.home.pos);
