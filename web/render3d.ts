@@ -179,7 +179,7 @@ export class Floor3DRenderer {
   private frameTimes: number[] = [];
   private lastFrame = 0;
   private robotLed!: THREE.InstancedMesh;
-  /** Mouths: [happy, flat, sad], chosen per robot from its (decorative) battery level. */
+  /** Mouths: [happy, flat, sad], chosen per robot from its battery level (see battery()). */
   private mouths: THREE.InstancedMesh[] = [];
   private intro: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
@@ -491,10 +491,11 @@ export class Floor3DRenderer {
   }
 
   /**
-   * Battery, 0..1. Decoration only: the simulation has no battery model. Each robot drains
-   * over a 90 s cycle from its own starting point and is "swapped" back to full.
+   * Battery, 0..1. With the battery option on this is the simulation's own level. With it
+   * off it is decoration: each robot drains over a 90 s cycle and is "swapped" back to full.
    */
   battery(robot: number, now = performance.now()): number {
+    if (this.sim.power) return this.sim.battery[robot];
     return 1 - ((now / 90000 + robot * 0.618) % 1);
   }
 
@@ -642,23 +643,17 @@ export class Floor3DRenderer {
     const wallMesh = this.instanced(new THREE.BoxGeometry(1, 0.45, 1).translate(0, 0.225, 0), new THREE.MeshStandardMaterial({ color: C.wall, roughness: 0.95 }), walls.length);
     walls.forEach((c, i) => wallMesh.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
 
-    // Charging bays along the north wall (decoration: the simulation has no battery model).
-    // Every fourth bay has a robot parked on it, its LED breathing green.
-    const bays: number[] = [];
-    for (let x = 3; x < width - 3; x += 4) bays.push(x);
-    const bayPlate = this.instanced(new THREE.BoxGeometry(0.9, 0.04, 0.9).translate(0, 0.47, 0), new THREE.MeshStandardMaterial({ color: 0x1d3a2a, emissive: 0x39e07a, emissiveIntensity: 0.35 }), bays.length, false);
-    const charger = this.instanced(new THREE.BoxGeometry(0.5, 0.9, 0.18).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x2b333c, metalness: 0.5, roughness: 0.4 }), bays.length);
+    // Charging bays: the simulation's own bay cells (row 1), charger post against the north wall.
+    // Robots only use them when the battery option is on; otherwise they are scenery.
+    const bays = this.sim.bays;
+    const bayPlate = this.instanced(new THREE.BoxGeometry(0.9, 0.03, 0.9).translate(0, 0.015, 0), new THREE.MeshStandardMaterial({ color: 0x9fd8b4, emissive: 0x39e07a, emissiveIntensity: 0.25 }), bays.length, false);
+    const charger = this.instanced(new THREE.BoxGeometry(0.5, 0.9, 0.18).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x8c867c, metalness: 0.3, roughness: 0.5 }), bays.length);
     const chargerLed = this.instanced(new THREE.BoxGeometry(0.3, 0.06, 0.02).translate(0, 0.72, 0.1), new THREE.MeshBasicMaterial({ color: 0x5dff9a, toneMapped: false }), bays.length, false);
-    const parked = bays.filter((_, i) => i % 4 === 1);
-    const parkedBody = this.instanced(new RoundedBoxGeometry(0.78, ROBOT_H, 0.78, 4, 0.12).translate(0, ROBOT_H / 2 + 0.47, 0), new THREE.MeshStandardMaterial({ color: C.robot, roughness: 0.35 }), parked.length);
-    bays.forEach((x, i) => {
-      const bx = x - width / 2 + 0.5;
-      const bz = -height / 2 + 0.5;
-      bayPlate.setMatrixAt(i, this.m.makeTranslation(bx, 0, bz));
-      charger.setMatrixAt(i, this.m.makeTranslation(bx, 0, bz - 0.55));
-      chargerLed.setMatrixAt(i, this.m.makeTranslation(bx, 0, bz - 0.55));
+    bays.forEach((c, i) => {
+      bayPlate.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c)));
+      charger.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c) - 0.6));
+      chargerLed.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c) - 0.6));
     });
-    parked.forEach((x, i) => parkedBody.setMatrixAt(i, this.m.makeTranslation(x - width / 2 + 0.5, 0, -height / 2 + 0.5)));
     this.chargerLed = chargerLed;
 
     // Shell, road, docks, catwalk, roof and the hidden secrets.
@@ -806,7 +801,10 @@ export class Floor3DRenderer {
       const mood = level > 0.6 ? 0 : level > 0.3 ? 1 : 2;
       this.part.makeTranslation(0, ROBOT_H / 2 + 0.005, 0.415);
       this.mouths[mood].setMatrixAt(moodCount[mood]++, this.m2.copy(this.m).multiply(this.part));
-      this.robotLed.setColorAt(i, this.color.set(detour ? 0xb79bff : sim.tasks.active[i]?.carrying ? 0x4fe0b0 : 0xff9f7a).multiplyScalar(1.7));
+      if (sim.power?.isCharging(i, cur)) {
+        // Charging: eyes breathe green.
+        this.robotLed.setColorAt(i, this.color.set(0x5dff9a).multiplyScalar(0.9 + 0.9 * (0.5 + 0.5 * Math.sin(now / 350 + i))));
+      } else this.robotLed.setColorAt(i, this.color.set(detour ? 0xb79bff : sim.tasks.active[i]?.carrying ? 0x4fe0b0 : 0xff9f7a).multiplyScalar(1.7));
 
       const carrying = !!sim.tasks.active[i]?.carrying;
       if (carrying && !this.wasCarrying[i]) this.liftStart[i] = now;

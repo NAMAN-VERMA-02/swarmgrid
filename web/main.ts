@@ -56,7 +56,7 @@ function settings() {
   const algorithm = radio('algorithm') as Algorithm;
   let robots = Number($<HTMLInputElement>('robots').value);
   if (algorithm === 'cbs') robots = Math.min(robots, CBS_MAX_ROBOTS);
-  return { map: $<HTMLSelectElement>('map').value, algorithm, robots, assignment: radio('assignment') as AssignmentPolicy };
+  return { map: $<HTMLSelectElement>('map').value, algorithm, robots, assignment: radio('assignment') as AssignmentPolicy, battery: radio('battery') === 'on' };
 }
 
 async function reset(): Promise<void> {
@@ -68,7 +68,7 @@ async function reset(): Promise<void> {
     toast(String(error instanceof Error ? error.message : error));
     return;
   }
-  sim = new Simulation(grid, { robots: s.robots, algorithm: s.algorithm, assignment: s.assignment, seed: Date.now() % 100000 });
+  sim = new Simulation(grid, { robots: s.robots, algorithm: s.algorithm, assignment: s.assignment, battery: s.battery, seed: Date.now() % 100000 });
   renderer2d.setSimulation(sim);
   renderer3d?.setSimulation(sim);
   $('heroCount').textContent = String(s.robots);
@@ -139,13 +139,12 @@ function updateRobotPanel(): void {
   }
   const task = sim.tasks.active[selected];
   const goal = sim.goals[selected];
-  const state = sim.monitor.isOnDetour(selected)
-    ? 'detouring out of a jam'
-    : !task
-      ? 'idle'
-      : task.carrying
-        ? 'carrying pod to station'
-        : 'driving to pod';
+  let state = 'driving to pod';
+  if (sim.power?.isCharging(selected, sim.positions)) state = 'charging';
+  else if (sim.power?.needsCharge[selected] && !task) state = 'battery low, driving to a bay';
+  else if (sim.monitor.isOnDetour(selected)) state = 'detouring out of a jam';
+  else if (!task) state = 'idle';
+  else if (task.carrying) state = 'carrying pod to station';
   const remaining = sim.dist.get(goal)[sim.positions[selected]];
   info.className = '';
   info.innerHTML = `<dl class="robot-card">
@@ -154,9 +153,17 @@ function updateRobotPanel(): void {
     <dt>Position</dt><dd>${cellLabel(sim.positions[selected])}</dd>
     <dt>Heading to</dt><dd>${cellLabel(goal)}</dd>
     <dt>Distance left</dt><dd>${remaining} cells</dd>
-    ${renderer3d ? `<dt>Battery</dt><dd>${Math.round(renderer3d.battery(selected) * 100)}% ${['🙂', '😑', '🙁'][renderer3d.battery(selected) > 0.6 ? 0 : renderer3d.battery(selected) > 0.3 ? 1 : 2]}</dd>` : ''}
+    ${batteryRow()}
     ${task ? `<dt>Order</dt><dd>#${task.id}, ${sim.stepCount - task.createdAt} steps old</dd>` : ''}
   </dl>`;
+}
+
+/** Real level when the battery option is on; the 3D view's decorative cycle otherwise. */
+function batteryRow(): string {
+  const level = sim.power ? sim.battery[selected] : renderer3d?.battery(selected);
+  if (level === undefined) return '';
+  const face = ['🙂', '😑', '🙁'][level > 0.6 ? 0 : level > 0.3 ? 1 : 2];
+  return `<dt>Battery</dt><dd>${Math.round(level * 100)}% ${face}${sim.power ? '' : ' (decorative)'}</dd>`;
 }
 
 let toastTimer = 0;
@@ -275,6 +282,7 @@ $('reset').addEventListener('click', reset);
 $('map').addEventListener('change', reset);
 $('algorithm').addEventListener('change', reset);
 $('assignment').addEventListener('change', reset);
+$('battery').addEventListener('change', reset);
 $('tool').addEventListener('change', () => {
   floorCanvas.parentElement!.dataset.tool = radio('tool');
 });

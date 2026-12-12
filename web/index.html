@@ -74,6 +74,7 @@
           <span><i class="dot robot"></i>robot driving to a pod (peach eyes)</span>
           <span><i class="dot carrying"></i>robot carrying a pod</span>
           <span><i class="dot detour"></i>robot on a detour</span>
+          <span><i class="dot charging"></i>robot charging (battery on)</span>
           <span><i class="sq station"></i>picking station</span>
           <span><i class="sq dropped"></i>dropped obstacle</span>
         </div>
@@ -138,6 +139,15 @@
               <label><input type="radio" name="assignment" value="nearest" checked /><span>Nearest</span></label>
               <label><input type="radio" name="assignment" value="fifo" /><span>FIFO</span></label>
             </div>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="field-row"><span>Battery</span></legend>
+            <div class="segmented" id="battery">
+              <label><input type="radio" name="battery" value="off" checked /><span>Off</span></label>
+              <label><input type="radio" name="battery" value="on" /><span>On</span></label>
+            </div>
+            <small class="note">On: robots drain as they drive, stop taking orders when low, and recharge at the bays by the north wall.</small>
           </fieldset>
 
           <fieldset class="field">
