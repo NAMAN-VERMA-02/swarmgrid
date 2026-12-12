@@ -57,11 +57,12 @@ export class TaskManager {
   }
 
   /** Advances orders for robots that arrived, refills and assigns the pool, and returns each robot's goal. */
-  update(step: number, positions: Int32Array, dist: DistanceCache): Int32Array {
+  /** `skip` marks robots that must not get a new order this step (for example, ones heading to charge). */
+  update(step: number, positions: Int32Array, dist: DistanceCache, skip?: Uint8Array): Int32Array {
     this.advanceArrivals(step, positions);
     this.dropUnreachable(positions, dist);
     this.refillPool(step);
-    this.assignIdleRobots(positions);
+    this.assignIdleRobots(positions, skip);
     return Int32Array.from(positions, (cell, robot) => this.goalOf(robot) ?? cell);
   }
 
@@ -139,9 +140,9 @@ export class TaskManager {
     return best;
   }
 
-  private assignIdleRobots(positions: Int32Array): void {
+  private assignIdleRobots(positions: Int32Array, skip?: Uint8Array): void {
     const idle: number[] = [];
-    for (let robot = 0; robot < positions.length; robot++) if (!this.active[robot]) idle.push(robot);
+    for (let robot = 0; robot < positions.length; robot++) if (!this.active[robot] && !skip?.[robot]) idle.push(robot);
     if (idle.length === 0 || this.open.length === 0) return;
     if (this.policy === 'fifo') this.assignFifo(idle);
     else this.assignNearest(idle, positions);
@@ -188,6 +189,15 @@ export class TaskManager {
   private give(robot: number, task: Task): void {
     task.robot = robot;
     this.active[robot] = task;
+  }
+
+  /** Hands a robot's order back to the pool if its pod is not lifted yet; a carried pod stays with the robot. */
+  release(robot: number): void {
+    const task = this.active[robot];
+    if (!task || task.carrying) return;
+    task.robot = -1;
+    this.active[robot] = null;
+    this.open.push(task);
   }
 
   /** A pod cell was walled off: forget it and any order that used it. */
