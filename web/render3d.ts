@@ -1,0 +1,762 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { Simulation } from '../src/core/sim.ts';
+import type { Exterior } from './world.ts';
+import { buildExterior } from './world.ts';
+
+export type Pov = 'overview' | 'picker' | 'robot' | 'inspector' | 'visitor';
+
+/*
+ * The 3D floor, built the way large warehouse viewers are: one InstancedMesh per kind of
+ * object (racks, pods, robot bodies...), so 800 robots and ~8k rack cells cost a handful of
+ * draw calls. One grid cell = one world unit; the floor lies in the XZ plane.
+ *
+ * Story on screen (Kiva style): blue pods wait in the aisles on short legs, an orange robot
+ * drives under one, lifts it, and carries it to a teal picking station where a worker stands.
+ */
+
+const C = {
+  bg: 0x0e141b,
+  floor: 0x121920,
+  wall: 0x1c252f,
+  robot: 0xf5a524,
+  detour: 0xb59cff,
+  robotTop: 0x2a2f36,
+  station: 0x3fd0c0,
+  worker: 0xdfe5ea,
+  vest: 0xd8ff3e,
+  dropped: 0xff6b5e,
+  path: 0xffd27a,
+};
+
+const ROBOT_H = 0.26;
+const POD_LEGS = 0.34; // a waiting pod stands this high, so a robot fits under it
+const LIFT = 0.1; // extra height while carried
+
+/** Canvas-drawn texture: blue frame with rows of yellow bins, like a Kiva pod. */
+function podTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  // Mostly blue with small bins, so pods still read as blue from far away.
+  g.fillStyle = '#1f56c2';
+  g.fillRect(0, 0, 128, 128);
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 3; col++) {
+      g.fillStyle = (row + col) % 3 === 0 ? '#c98a2c' : '#d9a23a';
+      g.fillRect(14 + col * 38, 14 + row * 30, 24, 12);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Steel racking: dark uprights, orange beams, cartons on each level. */
+function rackTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#26313c';
+  g.fillRect(0, 0, 64, 64);
+  for (let level = 0; level < 3; level++) {
+    const y = 4 + level * 21;
+    g.fillStyle = '#8a6a43';
+    g.fillRect(6, y, 22, 13);
+    g.fillRect(34, y + 3, 24, 10);
+    g.fillStyle = '#d9822b';
+    g.fillRect(0, y + 14, 64, 3);
+  }
+  g.fillStyle = '#3a4757';
+  g.fillRect(0, 0, 3, 64);
+  g.fillRect(61, 0, 3, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function podGeometry(): THREE.BufferGeometry {
+  const body = new THREE.BoxGeometry(0.74, 0.78, 0.74);
+  body.translate(0, POD_LEGS + 0.39, 0);
+  const legs: THREE.BufferGeometry[] = [];
+  for (const [x, z] of [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32]]) {
+    const leg = new THREE.BoxGeometry(0.06, POD_LEGS, 0.06);
+    leg.translate(x, POD_LEGS / 2, z);
+    legs.push(leg);
+  }
+  // group 0 = textured body, group 1 = legs
+  return mergeGeometries([body, mergeGeometries(legs)], true);
+}
+
+export class Floor3DRenderer {
+  private canvas: HTMLCanvasElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(38, 1, 0.1, 2000);
+  private controls: OrbitControls;
+  private composer: EffectComposer;
+  private bloom: UnrealBloomPass;
+  private robotLed!: THREE.InstancedMesh;
+  private intro: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
+  private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
+  private shift: { keys: { t: number; pos: THREE.Vector3; target: THREE.Vector3 }[]; start: number; done: () => void; roofUntil?: number } | null = null;
+  private workerMeshes: THREE.InstancedMesh[] = [];
+  private ceiling?: THREE.InstancedMesh;
+  private exterior?: Exterior;
+  private roof?: THREE.Group;
+  private chargerLed?: THREE.InstancedMesh;
+  private showRoof = false;
+  pov: Pov = 'overview';
+  povRobot = -1;
+  private povLook = new THREE.Vector3();
+  private povPos = new THREE.Vector3();
+  /** While true the camera holds a slow aerial drift behind the clock-in screen. */
+  waitingForShift = false;
+  private sim!: Simulation;
+  private world = new THREE.Group(); // rebuilt per simulation
+  private dynamicObstacles?: THREE.InstancedMesh;
+
+  private robotBody!: THREE.InstancedMesh;
+  private robotTop!: THREE.InstancedMesh;
+  private robotNose!: THREE.InstancedMesh;
+  private carriedPods!: THREE.InstancedMesh;
+  private waitingPods!: THREE.InstancedMesh;
+  private headings = new Float32Array(0);
+  private selectRing: THREE.Mesh;
+  private goalRing: THREE.Mesh;
+  private pathLine: THREE.Line;
+  private raycaster = new THREE.Raycaster();
+  private floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private podTex = podTexture();
+  private rackTex = rackTexture();
+  follow = false;
+
+  private m = new THREE.Matrix4();
+  private part = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private v = new THREE.Vector3();
+  private one = new THREE.Vector3(1, 1, 1);
+  private zero = new THREE.Vector3(0, 0, 0);
+  private up = new THREE.Vector3(0, 1, 0);
+  private color = new THREE.Color();
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.3;
+    this.scene.background = new THREE.Color(C.bg);
+    // Soft studio reflections on the glossy floor and robot bodies.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.35;
+    this.scene.add(this.world);
+
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    // High threshold: only the emissive bits (status LEDs, station pads, path) glow.
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.5, 0.9);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+
+    this.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x1a222b, 1.0));
+    const sun = new THREE.DirectionalLight(0xffe2bd, 2.4);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0008;
+    sun.name = 'sun';
+    this.scene.add(sun, sun.target);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.maxPolarAngle = Math.PI * 0.47; // never go under the floor
+    this.controls.screenSpacePanning = false;
+
+    this.selectRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.68, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 }),
+    );
+    this.goalRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.6, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: C.path, transparent: true }),
+    );
+    this.pathLine = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineDashedMaterial({ color: C.path, dashSize: 0.45, gapSize: 0.3 }),
+    );
+    for (const o of [this.selectRing, this.goalRing, this.pathLine]) {
+      o.visible = false;
+      this.scene.add(o);
+    }
+  }
+
+  // ---------- grid <-> world ----------
+  private wx(cell: number): number {
+    return (cell % this.sim.grid.width) - this.sim.grid.width / 2 + 0.5;
+  }
+  private wz(cell: number): number {
+    return Math.floor(cell / this.sim.grid.width) - this.sim.grid.height / 2 + 0.5;
+  }
+
+  setSimulation(sim: Simulation): void {
+    const sameMap = this.sim && this.sim.grid.width === sim.grid.width && this.sim.grid.height === sim.grid.height;
+    this.sim = sim;
+    this.buildWorld();
+    this.headings = new Float32Array(sim.positions.length);
+    this.resize();
+    if (!sameMap) this.frameCamera();
+  }
+
+  recordStep(): void {}
+
+  private frameCamera(): void {
+    const { width, height } = this.sim.grid;
+    // The whole map is too far away to read robots, so open on the busy left edge
+    // (picking stations) at about 60 cells across; scrolling out shows the rest.
+    const whole = Math.max(width / Math.max(this.camera.aspect, 0.6), height * 1.4);
+    const span = Math.min(whole, 62);
+    const d = span / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    // Look in from behind the left wall: the station row runs across the foreground with
+    // its workers, and robots stream back into the rack field.
+    const focusX = -width / 2 + Math.min(width / 2, span * 0.3);
+    this.controls.target.set(focusX, 0, 0);
+    const to = new THREE.Vector3(focusX - d * 0.62, d * 0.5, d * 0.22);
+    const dWhole = whole / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    this.controls.maxDistance = dWhole * 1.6;
+    this.controls.minDistance = 5;
+    this.scene.fog = new THREE.Fog(C.bg, d * 1.4, dWhole * 2.6); // retuned every frame in draw()
+    this.home.pos.copy(to);
+    this.home.target.copy(this.controls.target);
+    // Opening shot: swing in low across the floor, then settle on the station edge.
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.intro = reduced || this.waitingForShift ? null : { from: new THREE.Vector3(focusX + span * 0.4, d * 1.3, d * 1.1), to, start: performance.now() };
+    this.camera.position.copy(this.intro ? this.intro.from : to);
+    if (this.waitingForShift) this.camera.position.set(focusX + span * 0.5, d * 1.2, d * 0.9);
+    this.controls.update();
+  }
+
+  /**
+   * "Clock in": the camera starts at a picker's eye height at one station, holds while
+   * robots bring pods in, then cranes up and pulls back to reveal the whole floor.
+   * Returns the station number used, so the page can caption it.
+   */
+  playShift(done: () => void): number {
+    this.waitingForShift = false;
+    this.pov = 'overview';
+    const { stations } = this.sim.layout;
+    const w = this.sim.grid.width;
+    const stationIndex = this.pickerPose().station;
+    const s = stations[stationIndex];
+    const side = s % w < w / 2 ? -1 : 1; // the wall is on this side of the station
+    const x = this.wx(s);
+    const z = this.wz(s);
+    // Hide the worker at this station: the camera is them.
+    for (const mesh of this.workerMeshes) {
+      mesh.setMatrixAt(stationIndex, this.m.makeScale(0, 0, 0));
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    const V = (a: number, b: number, c: number) => new THREE.Vector3(a, b, c);
+    const look = -side; // into the floor
+    this.shift = {
+      start: performance.now(),
+      done,
+      keys: [
+        { t: 0, pos: V(x + side * 1.1, 1.55, z + 0.15), target: V(x + look * 7, 0.55, z - 0.4) },
+        { t: 5200, pos: V(x + side * 0.85, 1.5, z), target: V(x + look * 6, 0.45, z) },
+        { t: 9000, pos: V(x + side * 3, 9, z + 7), target: V(x + look * 14, 0, z) },
+        { t: 13000, pos: this.home.pos.clone(), target: this.home.target.clone() },
+      ],
+    };
+    this.controls.enabled = false;
+    this.intro = null;
+    return stationIndex + 1;
+  }
+
+  private restoreWorkers(): void {
+    const { stations } = this.sim.layout;
+    const w = this.sim.grid.width;
+    stations.forEach((c, i) => {
+      const side = c % w < w / 2 ? -1 : 1;
+      this.m.makeTranslation(this.wx(c) + side * 0.95, 0, this.wz(c));
+      for (const mesh of this.workerMeshes) mesh.setMatrixAt(i, this.m);
+    });
+    for (const mesh of this.workerMeshes) mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Eye-level pose at the middle station on the left wall (the picker's view). */
+  private pickerPose(): { pos: THREE.Vector3; target: THREE.Vector3; station: number } {
+    const { stations } = this.sim.layout;
+    const w = this.sim.grid.width;
+    const left = stations.filter((s) => s % w < w / 2);
+    const pool = left.length ? left : stations;
+    const s = pool[Math.floor(pool.length / 2)];
+    const side = s % w < w / 2 ? -1 : 1;
+    return {
+      pos: new THREE.Vector3(this.wx(s) + side * 0.85, 1.5, this.wz(s)),
+      target: new THREE.Vector3(this.wx(s) - side * 6, 0.45, this.wz(s)),
+      station: stations.indexOf(s),
+    };
+  }
+
+  /**
+   * Switches the point of view. 'robot' rides robotId (or a random one), 'inspector'
+   * patrols the catwalk, 'picker' stands at a station, 'visitor' flies in from the road.
+   * Returns the robot ridden, if any.
+   */
+  setPov(pov: Pov, robotId = -1, done?: () => void): number {
+    this.shift = null;
+    this.showRoof = false;
+    this.follow = false;
+    this.pov = pov;
+    this.controls.enabled = pov === 'overview';
+    this.povRobot = -1;
+    if (pov === 'overview') {
+      this.camera.position.copy(this.home.pos);
+      this.controls.target.copy(this.home.target);
+    } else if (pov === 'robot') {
+      const n = this.sim.positions.length;
+      // No robot selected: pick one that is carrying a pod, it has somewhere to go.
+      const busy = [...Array(n).keys()].filter((i) => this.sim.tasks.active[i]?.carrying);
+      this.povRobot = robotId >= 0 && robotId < n ? robotId : busy.length ? busy[Math.floor(Math.random() * busy.length)] : Math.floor(Math.random() * n);
+      this.povLook.set(0, 0, 0);
+    } else if (pov === 'visitor') {
+      const { width, height } = this.sim.grid;
+      const V = (a: number, b: number, c: number) => new THREE.Vector3(a, b, c);
+      const roadX = width / 2 + 26;
+      this.pov = 'overview';
+      this.shift = {
+        start: performance.now(),
+        done: () => done?.(),
+        roofUntil: 9500,
+        keys: [
+          { t: 0, pos: V(roadX + 2, 1.7, height / 2 + 30), target: V(roadX - 4, 2, 0) }, // standing on the road
+          { t: 4200, pos: V(roadX - 6, 6, height / 2 + 12), target: V(width / 2, 4, 0) }, // facade, sign, trucks
+          { t: 8500, pos: V(width / 2 - 10, 26, height / 2 + 4), target: V(0, 4, 0) }, // over the roof
+          { t: 12500, pos: V(-width * 0.1, 30, 8), target: V(-width * 0.15, 0, 0) }, // roof gone: look in
+          { t: 16000, pos: this.home.pos.clone(), target: this.home.target.clone() },
+        ],
+      };
+      this.controls.enabled = false;
+    }
+    return this.povRobot;
+  }
+
+  private runPov(now: number, ease: number): void {
+    if (this.pov === 'robot' && this.povRobot >= 0) {
+      // Chase camera: just behind and above the robot, so you see it and the aisle ahead.
+      // Smoothed, because PIBT robots stop and turn on a cell.
+      const h = this.headings[this.povRobot];
+      const fx = Math.sin(h);
+      const fz = Math.cos(h);
+      // Below rack height (1.5), so the racks become the walls of the aisle.
+      const want = this.v.set(this.povPos.x - fx * 1.7, 1.25, this.povPos.z - fz * 1.7);
+      if (this.povLook.lengthSq() === 0) this.camera.position.copy(want);
+      this.camera.position.lerp(want, 0.08);
+      const look = new THREE.Vector3(this.povPos.x + fx * 3, 0.4, this.povPos.z + fz * 3);
+      if (this.povLook.lengthSq() === 0) this.povLook.copy(look);
+      this.povLook.lerp(look, 0.1);
+      this.controls.target.copy(this.povLook);
+      this.camera.lookAt(this.povLook);
+    } else if (this.pov === 'inspector' && this.exterior) {
+      // Walk the catwalk end to end and back, about 1.6 cells a second.
+      const len = this.sim.grid.width - 6;
+      const s = ((now / 1000) * 1.6) % (len * 2);
+      const along = s < len ? s : len * 2 - s;
+      const dir = s < len ? 1 : -1;
+      const x = -this.sim.grid.width / 2 + 3 + along;
+      const { catwalkY, catwalkZ } = this.exterior;
+      this.camera.position.set(x, catwalkY + 1.65, catwalkZ);
+      this.controls.target.set(x + dir * 7, 0, catwalkZ + 6 + Math.sin(now / 4000) * 3);
+      this.camera.lookAt(this.controls.target);
+    } else if (this.pov === 'picker') {
+      const p = this.pickerPose();
+      this.camera.position.copy(p.pos);
+      this.controls.target.copy(p.target);
+      this.camera.lookAt(p.target);
+    }
+    // Charger LEDs breathe.
+    if (this.chargerLed) (this.chargerLed.material as THREE.MeshBasicMaterial).color.setHSL(0.39, 1, 0.42 + 0.18 * Math.sin(now / 700));
+    void ease;
+  }
+
+  /** The secret under the cursor, if any (see world.ts SECRETS). */
+  secretAt(px: number, py: number): string | null {
+    if (!this.exterior) return null;
+    const hits = this.hit(px, py).intersectObjects(this.exterior.secretTargets, true);
+    const visible = hits.find((h) => h.object.visible && (h.object.userData.secret !== 'sign' || !this.showRoof));
+    return (visible?.object.userData.secret as string) ?? null;
+  }
+
+  skipShift(): void {
+    if (!this.shift) {
+      this.waitingForShift = false;
+      this.camera.position.copy(this.home.pos);
+      this.controls.target.copy(this.home.target);
+      return;
+    }
+    this.shift.start = -1e9; // jumps to the last key on the next frame
+  }
+
+  private runShift(now: number): void {
+    if (this.waitingForShift) {
+      // Slow orbit behind the clock-in screen.
+      const a = now / 26000;
+      const r = this.home.pos.distanceTo(this.home.target) * 1.15;
+      this.camera.position.set(this.home.target.x + Math.sin(a) * r * 0.6, r * 0.75, this.home.target.z + Math.cos(a) * r * 0.6);
+      this.camera.lookAt(this.home.target);
+      return;
+    }
+    if (!this.shift) return;
+    const { keys } = this.shift;
+    const t = now - this.shift.start;
+    let i = 0;
+    while (i < keys.length - 2 && t > keys[i + 1].t) i++;
+    const a = keys[i];
+    const b = keys[i + 1];
+    const u = Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
+    const e = u * u * u * (u * (u * 6 - 15) + 10); // smootherstep
+    this.camera.position.lerpVectors(a.pos, b.pos, e);
+    this.controls.target.lerpVectors(a.target, b.target, e);
+    this.camera.lookAt(this.controls.target);
+    this.showRoof = this.shift.roofUntil !== undefined && t < this.shift.roofUntil;
+    if (t >= keys[keys.length - 1].t) {
+      const done = this.shift.done;
+      this.shift = null;
+      this.showRoof = false;
+      this.controls.enabled = true;
+      // Put the hidden worker back for anyone orbiting past later.
+      for (const mesh of this.workerMeshes) mesh.visible = true;
+      this.restoreWorkers();
+      done();
+    }
+  }
+
+  private runIntro(now: number): void {
+    if (!this.intro) return;
+    const t = Math.min(1, (now - this.intro.start) / 3200);
+    const e = 1 - (1 - t) ** 4;
+    this.camera.position.lerpVectors(this.intro.from, this.intro.to, e);
+    this.camera.position.y += Math.sin(e * Math.PI) * this.intro.to.y * 0.15;
+    if (t >= 1) this.intro = null;
+  }
+
+  /** Back to the overview after the user has orbited around. */
+  resetView(): void {
+    this.follow = false;
+    this.frameCamera();
+  }
+
+  private buildWorld(): void {
+    for (const child of [...this.world.children]) {
+      this.world.remove(child);
+      child.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+      });
+    }
+    const { grid, layout } = this.sim;
+    const { width, height } = grid;
+
+    const sun = this.scene.getObjectByName('sun') as THREE.DirectionalLight;
+    sun.position.set(-width * 0.3, Math.max(width, height) * 0.8, height * 0.6);
+    const cam = sun.shadow.camera;
+    cam.left = -width / 2 - 2;
+    cam.right = width / 2 + 2;
+    cam.top = height / 2 + 2;
+    cam.bottom = -height / 2 - 2;
+    cam.far = Math.max(width, height) * 3;
+    cam.updateProjectionMatrix();
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(width, height).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: C.floor, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.45 })); // glossy, but no white glare at eye level
+    floor.receiveShadow = true;
+    this.world.add(floor);
+
+    // Faint cell grid, one LineSegments for the whole floor.
+    const pts: number[] = [];
+    for (let x = 0; x <= width; x++) pts.push(x - width / 2, 0.003, -height / 2, x - width / 2, 0.003, height / 2);
+    for (let z = 0; z <= height; z++) pts.push(-width / 2, 0.003, z - height / 2, width / 2, 0.003, z - height / 2);
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    this.world.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0x9aa8b6, transparent: true, opacity: 0.05 })));
+
+    // Racks (inner blocked cells) and outer walls.
+    const racks: number[] = [];
+    const walls: number[] = [];
+    for (let c = 0; c < grid.free.length; c++) {
+      if (grid.free[c] || this.sim.droppedObstacles.includes(c)) continue;
+      const x = c % width;
+      const y = Math.floor(c / width);
+      (x === 0 || y === 0 || x === width - 1 || y === height - 1 ? walls : racks).push(c);
+    }
+    const rackMat = new THREE.MeshStandardMaterial({ map: this.rackTex, roughness: 0.8, metalness: 0.2 });
+    const rackTopMat = new THREE.MeshStandardMaterial({ color: 0x33404d, roughness: 0.7 });
+    // Side faces get the racking texture, top and bottom a plain colour.
+    const rackMesh = this.instanced(new THREE.BoxGeometry(0.96, 1.5, 0.96).translate(0, 0.75, 0), [rackMat, rackMat, rackTopMat, rackTopMat, rackMat, rackMat], racks.length);
+    racks.forEach((c, i) => rackMesh.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
+    const wallMesh = this.instanced(new THREE.BoxGeometry(1, 0.45, 1).translate(0, 0.225, 0), new THREE.MeshStandardMaterial({ color: C.wall, roughness: 0.95 }), walls.length);
+    walls.forEach((c, i) => wallMesh.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
+
+    // Charging bays along the north wall (decoration: the simulation has no battery model).
+    // Every fourth bay has a robot parked on it, its LED breathing green.
+    const bays: number[] = [];
+    for (let x = 3; x < width - 3; x += 4) bays.push(x);
+    const bayPlate = this.instanced(new THREE.BoxGeometry(0.9, 0.04, 0.9).translate(0, 0.47, 0), new THREE.MeshStandardMaterial({ color: 0x1d3a2a, emissive: 0x39e07a, emissiveIntensity: 0.35 }), bays.length, false);
+    const charger = this.instanced(new THREE.BoxGeometry(0.5, 0.9, 0.18).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x2b333c, metalness: 0.5, roughness: 0.4 }), bays.length);
+    const chargerLed = this.instanced(new THREE.BoxGeometry(0.3, 0.06, 0.02).translate(0, 0.72, 0.1), new THREE.MeshBasicMaterial({ color: 0x5dff9a, toneMapped: false }), bays.length, false);
+    const parked = bays.filter((_, i) => i % 4 === 1);
+    const parkedBody = this.instanced(new THREE.BoxGeometry(0.78, ROBOT_H, 0.78).translate(0, ROBOT_H / 2 + 0.47, 0), new THREE.MeshStandardMaterial({ color: C.robot, roughness: 0.45 }), parked.length);
+    bays.forEach((x, i) => {
+      const bx = x - width / 2 + 0.5;
+      const bz = -height / 2 + 0.5;
+      bayPlate.setMatrixAt(i, this.m.makeTranslation(bx, 0, bz));
+      charger.setMatrixAt(i, this.m.makeTranslation(bx, 0, bz - 0.55));
+      chargerLed.setMatrixAt(i, this.m.makeTranslation(bx, 0, bz - 0.55));
+    });
+    parked.forEach((x, i) => parkedBody.setMatrixAt(i, this.m.makeTranslation(x - width / 2 + 0.5, 0, -height / 2 + 0.5)));
+    this.chargerLed = chargerLed;
+
+    // Shell, road, docks, catwalk, roof and the hidden secrets.
+    const rackCell = racks[Math.floor(racks.length * 0.37)] ?? 0;
+    const pick = layout.stations[Math.min(2, layout.stations.length - 1)];
+    this.exterior = buildExterior(
+      width,
+      height,
+      new THREE.Vector3(this.wx(rackCell), 1.5, this.wz(rackCell)),
+      { pos: new THREE.Vector3(this.wx(pick), 0, this.wz(pick)), side: pick % width < width / 2 ? -1 : 1 },
+    );
+    this.world.add(this.exterior.group);
+    this.roof = this.exterior.roof;
+
+    // Ceiling light strips: only shown near eye level (the clock-in shot), so the
+    // POV view has a roof instead of a black void, and they don't clutter the overview.
+    const lights: [number, number][] = [];
+    for (let z = 3; z < height - 2; z += 7) for (let x = 2; x < width - 3; x += 6) lights.push([x, z]);
+    this.ceiling = this.instanced(new THREE.BoxGeometry(3.2, 0.06, 0.22), new THREE.MeshBasicMaterial({ color: 0xfff0d8, toneMapped: false }), lights.length, false);
+    lights.forEach(([x, z], i) => this.ceiling!.setMatrixAt(i, this.m.makeTranslation(x - width / 2, 7.5, z - height / 2)));
+
+    // Picking stations: glowing pad + a worker standing on the wall side.
+    const st = layout.stations;
+    const pad = this.instanced(new THREE.BoxGeometry(0.92, 0.05, 0.92).translate(0, 0.025, 0), new THREE.MeshStandardMaterial({ color: C.station, emissive: C.station, emissiveIntensity: 0.55 }), st.length, false);
+    const worker = this.instanced(new THREE.CapsuleGeometry(0.17, 0.55, 4, 10).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: C.worker }), st.length);
+    const vest = this.instanced(new THREE.CylinderGeometry(0.2, 0.2, 0.28, 12).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: C.vest, emissive: C.vest, emissiveIntensity: 0.15 }), st.length);
+    st.forEach((c, i) => {
+      pad.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c)));
+      const side = c % width < width / 2 ? -1 : 1;
+      this.m.makeTranslation(this.wx(c) + side * 0.95, 0, this.wz(c));
+      worker.setMatrixAt(i, this.m);
+      vest.setMatrixAt(i, this.m);
+    });
+    this.workerMeshes = [worker, vest];
+
+    // Robots: body, lift plate, and a dark nose that shows which way it faces.
+    const n = this.sim.positions.length;
+    this.robotBody = this.instanced(new THREE.BoxGeometry(0.78, ROBOT_H, 0.78).translate(0, ROBOT_H / 2 + 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 }), n);
+    this.robotBody.setColorAt(0, this.color.set(C.robot)); // allocates instanceColor
+    this.robotTop = this.instanced(new THREE.CylinderGeometry(0.27, 0.27, 0.05, 20).translate(0, ROBOT_H + 0.045, 0), new THREE.MeshStandardMaterial({ color: C.robotTop, metalness: 0.6, roughness: 0.4 }), n);
+    this.robotNose = this.instanced(new THREE.BoxGeometry(0.5, 0.09, 0.04).translate(0, ROBOT_H / 2 + 0.03, 0.4), new THREE.MeshBasicMaterial({ color: 0x0b0f14 }), n, false);
+    // Status LED strip on the nose: amber driving, teal carrying, violet detouring. It feeds the bloom.
+    this.robotLed = this.instanced(new THREE.BoxGeometry(0.36, 0.035, 0.02).translate(0, ROBOT_H / 2 + 0.03, 0.425), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n, false);
+    this.robotLed.setColorAt(0, this.color.set(C.robot));
+
+    // Pods: one mesh for pods riding on robots, one for pods waiting in the aisles.
+    // Low env reflection keeps the pods saturated blue instead of washing out to white.
+    const podMats = [
+      new THREE.MeshStandardMaterial({ map: this.podTex, roughness: 0.85, envMapIntensity: 0.15, emissive: 0x0b2a66, emissiveIntensity: 0.2 }),
+      new THREE.MeshStandardMaterial({ color: 0x1b2a3d, metalness: 0.5 }),
+    ];
+    this.carriedPods = this.instanced(podGeometry(), podMats, n);
+    this.waitingPods = this.instanced(podGeometry(), podMats, Math.max(1, layout.pods.length));
+
+    this.dynamicObstacles = undefined;
+    this.redrawStatic();
+  }
+
+  private instanced(geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], count: number, shadow = true): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
+    mesh.count = count;
+    mesh.castShadow = shadow;
+    mesh.receiveShadow = true;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.world.add(mesh);
+    return mesh;
+  }
+
+  /** Called after an obstacle is dropped. */
+  redrawStatic(): void {
+    if (!this.sim) return;
+    const cells = this.sim.droppedObstacles;
+    if (this.dynamicObstacles) this.world.remove(this.dynamicObstacles);
+    this.dynamicObstacles = this.instanced(
+      new THREE.BoxGeometry(0.9, 0.6, 0.9).translate(0, 0.3, 0),
+      new THREE.MeshStandardMaterial({ color: C.dropped, emissive: C.dropped, emissiveIntensity: 0.25 }),
+      cells.length,
+    );
+    cells.forEach((c, i) => this.dynamicObstacles!.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
+  }
+
+  resize(): void {
+    const box = this.canvas.parentElement!.getBoundingClientRect();
+    this.renderer.setSize(box.width, box.height, true);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(box.width, box.height);
+    this.camera.aspect = box.width / Math.max(1, box.height);
+    // On wide screens the control panel covers the right 372px; shift the image so the
+    // orbit centre sits in the middle of the part you can actually see.
+    if (box.width > 860) this.camera.setViewOffset(box.width, box.height, 186, 0, box.width, box.height);
+    else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
+  }
+
+  draw(progress: number, selected: number, path: number[] | null, now: number): void {
+    const { sim } = this;
+    const ease = progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
+    const prev = sim.previous;
+    const cur = sim.positions;
+    let carried = 0;
+
+    for (let i = 0; i < cur.length; i++) {
+      const x0 = this.wx(prev[i]);
+      const z0 = this.wz(prev[i]);
+      const x1 = this.wx(cur[i]);
+      const z1 = this.wz(cur[i]);
+      const x = x0 + (x1 - x0) * ease;
+      const z = z0 + (z1 - z0) * ease;
+      if (x1 !== x0 || z1 !== z0) {
+        // Turn toward the direction of travel along the shortest way round.
+        const target = Math.atan2(x1 - x0, z1 - z0);
+        let delta = target - this.headings[i];
+        delta = Math.atan2(Math.sin(delta), Math.cos(delta));
+        this.headings[i] += delta * Math.min(1, 0.25 + ease);
+      }
+      this.q.setFromAxisAngle(this.up, this.headings[i]);
+      this.m.compose(this.v.set(x, 0, z), this.q, this.one);
+      if (i === 0 && this.exterior) {
+        // Unit 0's hat rides on its pod when it carries one.
+        this.exterior.hat.position.set(x, sim.tasks.active[0]?.carrying ? 1.6 : ROBOT_H + 0.3, z);
+      }
+      if (i === this.povRobot) this.povPos.set(x, 0, z);
+      this.robotBody.setMatrixAt(i, this.m);
+      this.robotTop.setMatrixAt(i, this.m);
+      this.robotNose.setMatrixAt(i, this.m);
+      this.robotLed.setMatrixAt(i, this.m);
+      const detour = sim.monitor.isOnDetour(i);
+      this.robotBody.setColorAt(i, this.color.set(detour ? C.detour : C.robot));
+      this.robotLed.setColorAt(i, this.color.set(detour ? C.detour : sim.tasks.active[i]?.carrying ? C.station : C.robot).multiplyScalar(2.2));
+
+      if (sim.tasks.active[i]?.carrying) {
+        // The pod sits on the lift plate, raised a little off its legs.
+        this.part.makeTranslation(0, ROBOT_H + 0.07 - POD_LEGS + LIFT, 0);
+        this.carriedPods.setMatrixAt(carried++, this.m.clone().multiply(this.part));
+      }
+    }
+    this.carriedPods.count = carried;
+
+    // Pods still waiting for a robot: open orders plus assigned ones not lifted yet.
+    let waiting = 0;
+    const max = this.waitingPods.instanceMatrix.count;
+    const place = (cell: number) => {
+      if (waiting < max) this.waitingPods.setMatrixAt(waiting++, this.m.makeTranslation(this.wx(cell), 0, this.wz(cell)));
+    };
+    for (const t of sim.tasks.open) place(t.pickup);
+    for (const t of sim.tasks.active) if (t && !t.carrying) place(t.pickup);
+    this.waitingPods.count = waiting;
+
+    for (const mesh of [this.robotBody, this.robotTop, this.robotNose, this.robotLed, this.carriedPods, this.waitingPods]) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [this.robotBody, this.robotLed]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+    this.drawSelection(selected, path, now, ease);
+    this.runIntro(now);
+    this.runShift(now);
+    this.runPov(now, ease);
+    if (this.ceiling) this.ceiling.visible = this.camera.position.y < 7;
+    if (this.roof) this.roof.visible = this.showRoof;
+    // Fog follows the camera: the far hall fades out at eye level, nothing fades from above.
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      const dist = this.camera.position.distanceTo(this.controls.target);
+      fog.near = dist * 0.9 + 6;
+      fog.far = dist * 3.2 + 40;
+    }
+    this.controls.update();
+    this.composer.render();
+  }
+
+  private drawSelection(selected: number, path: number[] | null, now: number, ease: number): void {
+    const on = selected >= 0 && selected < this.sim.positions.length;
+    this.selectRing.visible = this.goalRing.visible = this.pathLine.visible = on;
+    if (!on) return;
+    const { previous, positions, goals } = this.sim;
+    const x = this.wx(previous[selected]) + (this.wx(positions[selected]) - this.wx(previous[selected])) * ease;
+    const z = this.wz(previous[selected]) + (this.wz(positions[selected]) - this.wz(previous[selected])) * ease;
+    this.selectRing.position.set(x, 0.02, z);
+
+    const pulse = 0.5 + 0.5 * Math.sin(now / 260);
+    this.goalRing.position.set(this.wx(goals[selected]), 0.03, this.wz(goals[selected]));
+    this.goalRing.scale.setScalar(0.9 + 0.35 * pulse);
+    (this.goalRing.material as THREE.MeshBasicMaterial).opacity = 0.55 + 0.45 * pulse;
+
+    if (path) {
+      const pts = [new THREE.Vector3(x, 0.06, z), ...path.slice(1).map((c) => new THREE.Vector3(this.wx(c), 0.06, this.wz(c)))];
+      this.pathLine.geometry.dispose();
+      this.pathLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+      this.pathLine.computeLineDistances();
+    }
+
+    if (this.follow) {
+      // Glide the orbit target onto the robot; the camera keeps its offset.
+      const target = this.controls.target;
+      this.v.set(x - target.x, 0, z - target.z).multiplyScalar(0.12);
+      target.add(this.v);
+      this.camera.position.add(this.v);
+    }
+  }
+
+  private hit(px: number, py: number): THREE.Raycaster {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2((px / rect.width) * 2 - 1, -(py / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    return this.raycaster;
+  }
+
+  cellAtPixel(px: number, py: number): number {
+    const p = this.hit(px, py).ray.intersectPlane(this.floorPlane, new THREE.Vector3());
+    if (!p) return -1;
+    const { width, height } = this.sim.grid;
+    const gx = Math.floor(p.x + width / 2);
+    const gy = Math.floor(p.z + height / 2);
+    if (gx < 0 || gy < 0 || gx >= width || gy >= height) return -1;
+    return gy * width + gx;
+  }
+
+  /** Robot under the cursor (exact hit on its body), else the nearest one within 1.5 cells. */
+  robotAtPixel(px: number, py: number): number {
+    const hits = this.hit(px, py).intersectObject(this.robotBody, false);
+    if (hits.length && hits[0].instanceId !== undefined) return hits[0].instanceId;
+    const cell = this.cellAtPixel(px, py);
+    if (cell < 0) return -1;
+    const w = this.sim.grid.width;
+    let best = -1;
+    let bestD = 1.5 ** 2;
+    this.sim.positions.forEach((c, i) => {
+      const d = ((c % w) - (cell % w)) ** 2 + (Math.floor(c / w) - Math.floor(cell / w)) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+
+  /** True if the pointer moved enough between down and up to count as an orbit drag, not a click. */
+  static isDrag(down: { x: number; y: number } | null, e: MouseEvent): boolean {
+    return !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
+  }
+}

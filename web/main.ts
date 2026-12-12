@@ -10,6 +10,10 @@ import { Simulation } from '../src/core/sim.ts';
 import type { AssignmentPolicy } from '../src/core/tasks.ts';
 import { drawChart } from './chart.ts';
 import { FloorRenderer } from './render.ts';
+import { Floor3DRenderer } from './render3d.ts';
+import { Ambience } from './sound.ts';
+import type { Pov } from './render3d.ts';
+import { SECRETS } from './world.ts';
 const mapText = new Map<string, string>();
 async function loadMap(name: string): Promise<string> {
   if (!mapText.has(name)) {
@@ -26,8 +30,20 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const radio = (name: string) => (document.querySelector(`input[name="${name}"]:checked`) as HTMLInputElement).value;
 
 const floorCanvas = $<HTMLCanvasElement>('floor');
+const floor3dCanvas = $<HTMLCanvasElement>('floor3d');
 const chartCanvas = $<HTMLCanvasElement>('chart');
-const renderer = new FloorRenderer(floorCanvas);
+const floorEl = floorCanvas.parentElement!;
+const renderer2d = new FloorRenderer(floorCanvas);
+// WebGL can be missing (old GPU, blocked drivers); fall back to the 2D floor then.
+let renderer3d: Floor3DRenderer | null = null;
+try {
+  renderer3d = new Floor3DRenderer(floor3dCanvas);
+} catch {
+  floorEl.dataset.view = '2d';
+  (document.querySelector('input[name="view"][value="2d"]') as HTMLInputElement).checked = true;
+  (document.querySelector('input[name="view"][value="3d"]') as HTMLInputElement).disabled = true;
+}
+let renderer: FloorRenderer | Floor3DRenderer = renderer3d ?? renderer2d;
 
 let sim: Simulation;
 let playing = true;
@@ -53,7 +69,9 @@ async function reset(): Promise<void> {
     return;
   }
   sim = new Simulation(grid, { robots: s.robots, algorithm: s.algorithm, assignment: s.assignment, seed: Date.now() % 100000 });
-  renderer.setSimulation(sim);
+  renderer2d.setSimulation(sim);
+  renderer3d?.setSimulation(sim);
+  $('heroCount').textContent = String(s.robots);
   selected = -1;
   chartPoints = [];
   msSmoothed = 0;
@@ -64,11 +82,18 @@ async function reset(): Promise<void> {
   updatePanels();
 }
 
+const ambience = new Ambience();
+
 function stepOnce(): void {
+  const delivered = sim.tasks.deliveries.length;
   sim.step();
+  let moving = 0;
+  for (let i = 0; i < sim.positions.length; i++) if (sim.positions[i] !== sim.previous[i]) moving++;
+  ambience.activity(moving / Math.max(1, sim.positions.length));
+  if (sim.tasks.deliveries.length > delivered) ambience.chime();
   lastStepAt = performance.now();
   msSmoothed = msSmoothed === 0 ? sim.lastStepMs : msSmoothed * 0.9 + sim.lastStepMs * 0.1;
-  renderer.recordStep();
+  renderer2d.recordStep();
   if (sim.stepCount % 5 === 0) {
     chartPoints.push(sim.throughput(200));
     if (chartPoints.length > 200) chartPoints.shift();
@@ -143,24 +168,99 @@ function toast(message: string): void {
 }
 
 // ---------- input ----------
-floorCanvas.addEventListener('click', (event) => {
-  const rect = floorCanvas.getBoundingClientRect();
+let pointerDown: { x: number; y: number } | null = null;
+floor3dCanvas.addEventListener('pointerdown', (e) => (pointerDown = { x: e.clientX, y: e.clientY }));
+
+function onFloorClick(event: MouseEvent): void {
+  // In 3D a drag orbits the camera; only a still click picks.
+  if (event.currentTarget === floor3dCanvas && Floor3DRenderer.isDrag(pointerDown, event)) return;
+  const canvas = event.currentTarget as HTMLCanvasElement;
+  const rect = canvas.getBoundingClientRect();
   const px = event.clientX - rect.left;
   const py = event.clientY - rect.top;
+  if (renderer === renderer3d) {
+    const secret = renderer3d.secretAt(px, py);
+    if (secret) {
+      showSecret(secret);
+      return;
+    }
+  }
   if (radio('tool') === 'obstacle') {
     const cell = renderer.cellAtPixel(px, py);
     if (cell < 0) return;
     const refused = sim.addObstacle(cell);
     if (refused) toast(`Can't block that cell: ${refused}.`);
     else {
-      renderer.redrawStatic();
+      renderer2d.redrawStatic();
+      renderer3d?.redrawStatic();
       toast(`Wall added at ${cellLabel(cell)}. Robots reroute from the next step.`);
     }
     return;
   }
   selected = renderer.robotAtPixel(px, py);
   updateRobotPanel();
+}
+floorCanvas.addEventListener('click', onFloorClick);
+floor3dCanvas.addEventListener('click', onFloorClick);
+
+$('view').addEventListener('change', () => {
+  const view = radio('view');
+  floorEl.dataset.view = view;
+  renderer = view === '3d' && renderer3d ? renderer3d : renderer2d;
+  renderer.resize();
 });
+$('follow').addEventListener('click', () => {
+  if (!renderer3d) return;
+  if (selected < 0 && !renderer3d.follow) {
+    toast('Click a robot first, then Follow keeps the camera on it.');
+    return;
+  }
+  renderer3d.follow = !renderer3d.follow;
+  $('follow').setAttribute('aria-pressed', String(renderer3d.follow));
+});
+function setPov(pov: Pov): void {
+  if (!renderer3d) return;
+  (document.querySelector(`input[name="pov"][value="${pov}"]`) as HTMLInputElement).checked = true;
+  const ridden = renderer3d.setPov(pov, selected, () => setPov('overview'));
+  if (pov !== 'overview') setHero(false); // the intro card would cover the view
+  if (pov === 'robot') {
+    selected = ridden;
+    updateRobotPanel();
+    toast(`Riding robot #${ridden}. Press Esc to get off.`);
+  } else if (pov === 'inspector') toast('Walking the catwalk. Press Esc to come down.');
+  else if (pov === 'picker') toast('Your station. The shelves come to you.');
+  $('follow').setAttribute('aria-pressed', 'false');
+}
+$('pov').addEventListener('change', () => setPov(radio('pov') as Pov));
+$('resetView').addEventListener('click', () => {
+  setPov('overview');
+  renderer3d?.resetView();
+});
+
+// ---------- secrets ----------
+const FOUND_KEY = 'swarmgrid.secrets';
+const found = new Set<string>(JSON.parse(localStorage.getItem(FOUND_KEY) ?? '[]'));
+const updateSecrets = () => ($('secrets').textContent = `Secrets ${found.size}/${SECRETS.length}`);
+updateSecrets();
+function showSecret(id: string): void {
+  const secret = SECRETS.find((s) => s.id === id);
+  if (!secret) return;
+  found.add(id);
+  localStorage.setItem(FOUND_KEY, JSON.stringify([...found]));
+  updateSecrets();
+  $('lore-h').textContent = secret.title;
+  $('loreText').textContent = secret.lore;
+  $('loreCount').textContent = `${found.size}/${SECRETS.length}`;
+  $('lore').hidden = false;
+  if (found.size === SECRETS.length) toast('All secrets found. You know The Hive better than its manager.');
+}
+$('loreClose').addEventListener('click', () => ($('lore').hidden = true));
+function setHero(show: boolean): void {
+  $('hero').hidden = !show;
+  $('heroShow').hidden = show;
+}
+$('heroHide').addEventListener('click', () => setHero(false));
+$('heroShow').addEventListener('click', () => setHero(true));
 
 $('play').addEventListener('click', () => {
   playing = !playing;
@@ -190,7 +290,14 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
     $('play').click();
   } else if (event.key === 'Escape') {
+    $('lore').hidden = true;
+    if (renderer3d && renderer3d.pov !== 'overview') {
+      setPov('overview');
+      return;
+    }
     selected = -1;
+    if (renderer3d) renderer3d.follow = false;
+    $('follow').setAttribute('aria-pressed', 'false');
     updateRobotPanel();
   }
 });
@@ -198,7 +305,70 @@ window.addEventListener('keydown', (event) => {
 new ResizeObserver(() => {
   renderer.resize();
   drawChart(chartCanvas, chartPoints);
-}).observe(floorCanvas.parentElement!);
+}).observe(floorEl);
+
+// ---------- clock-in sequence ----------
+const app = document.querySelector('.app') as HTMLElement;
+let captionTimers: number[] = [];
+
+function caption(text: string): void {
+  const el = $('caption');
+  el.classList.remove('show');
+  window.setTimeout(() => {
+    el.textContent = text;
+    el.classList.toggle('show', text !== '');
+  }, text ? 250 : 0);
+}
+
+function endShift(): void {
+  captionTimers.forEach(clearTimeout);
+  captionTimers = [];
+  caption('');
+  app.classList.remove('shifting');
+  $('shift').hidden = true;
+  setHero(true);
+  $('mute').hidden = false;
+}
+
+function clockIn(): void {
+  ambience.start();
+  $('shift').classList.add('leaving');
+  window.setTimeout(() => ($('shift').hidden = true), 600);
+  const station = renderer3d!.playShift(endShift);
+  const robots = sim.positions.length;
+  const lines: [number, string][] = [
+    [700, `Station ${station}. Your first shelf is on its way.`],
+    [4600, 'Each blue pod is a shelf of products. A robot slides under it, lifts it, and brings it to you.'],
+    [8600, `Now look up. ${robots} robots are doing this at the same time.`],
+    [11800, 'Every step, the planner picks a move for every robot so that no two ever collide.'],
+  ];
+  captionTimers = lines.map(([at, text]) => window.setTimeout(() => caption(text), at));
+}
+
+$('clockIn').addEventListener('click', clockIn);
+$('skipShift').addEventListener('click', () => {
+  renderer3d?.skipShift();
+  endShift();
+});
+$('mute').addEventListener('click', () => {
+  const muted = !ambience.muted;
+  ambience.setMuted(muted);
+  $('mute').setAttribute('aria-pressed', String(muted));
+  $('mute').textContent = muted ? 'Sound off' : 'Sound on';
+});
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const tick = () => ($('clock').textContent = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`);
+tick();
+window.setInterval(tick, 10000);
+
+if (renderer3d) {
+  renderer3d.waitingForShift = true;
+  app.classList.add('shifting');
+  $('shift').hidden = false;
+  setHero(false);
+  $('heroShow').hidden = true;
+}
 
 $<HTMLButtonElement>('stepBtn').disabled = true;
 reset().then(() => requestAnimationFrame(frame));
