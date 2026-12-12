@@ -127,6 +127,8 @@ export class Floor3DRenderer {
   private frameTimes: number[] = [];
   private lastFrame = 0;
   private robotLed!: THREE.InstancedMesh;
+  /** Mouths: [happy, flat, sad], chosen per robot from its (decorative) battery level. */
+  private mouths: THREE.InstancedMesh[] = [];
   private intro: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private shift: { keys: { t: number; pos: THREE.Vector3; target: THREE.Vector3 }[]; start: number; done: () => void; roofUntil?: number } | null = null;
@@ -430,6 +432,14 @@ export class Floor3DRenderer {
     void ease;
   }
 
+  /**
+   * Battery, 0..1. Decoration only: the simulation has no battery model. Each robot drains
+   * over a 90 s cycle from its own starting point and is "swapped" back to full.
+   */
+  battery(robot: number, now = performance.now()): number {
+    return 1 - ((now / 90000 + robot * 0.618) % 1);
+  }
+
   /** The secret under the cursor, if any (see world.ts SECRETS). */
   secretAt(px: number, py: number): string | null {
     if (!this.exterior) return null;
@@ -636,6 +646,13 @@ export class Floor3DRenderer {
     // Status LED strip on the nose: amber driving, teal carrying, violet detouring. It feeds the bloom.
     const eyes = mergeGeometries([-0.1, 0.1].map((x) => new THREE.SphereGeometry(0.042, 12, 8).scale(1, 1.25, 0.5).translate(x, 0, 0)));
     this.robotLed = this.instanced(eyes, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n, false);
+    const mouthMat = new THREE.MeshBasicMaterial({ color: 0xfff1e6, toneMapped: false });
+    const arc = () => new THREE.TorusGeometry(0.045, 0.011, 6, 14, Math.PI);
+    this.mouths = [
+      this.instanced(arc().rotateZ(Math.PI).translate(0, 0.035, 0), mouthMat, n, false), // smile
+      this.instanced(new THREE.BoxGeometry(0.085, 0.018, 0.012), mouthMat, n, false), // flat 😑
+      this.instanced(arc().translate(0, -0.03, 0), mouthMat, n, false), // sad
+    ];
     this.robotLed.setColorAt(0, this.color.set(C.robot));
 
     // Pods: one mesh for pods riding on robots, one for pods waiting in the aisles.
@@ -694,6 +711,7 @@ export class Floor3DRenderer {
     const prev = sim.previous;
     const cur = sim.positions;
     let carried = 0;
+    const moodCount = [0, 0, 0];
 
     for (let i = 0; i < cur.length; i++) {
       const x0 = this.wx(prev[i]);
@@ -721,11 +739,15 @@ export class Floor3DRenderer {
       this.robotNose.setMatrixAt(i, this.m);
       // Eyes sit on the face; each robot blinks on its own rhythm.
       const blink = ((now / 1000 + i * 0.731) % 4.2) < 0.13 ? 0.12 : 1;
-      this.part.compose(this.v.set(0, ROBOT_H / 2 + 0.035, 0.415), this.q.identity(), this.v2.set(1, blink, 1));
+      this.part.compose(this.v.set(0, ROBOT_H / 2 + 0.06, 0.415), this.q.identity(), this.v2.set(1, blink, 1));
       this.q.setFromAxisAngle(this.up, this.headings[i]);
       this.robotLed.setMatrixAt(i, this.m2.copy(this.m).multiply(this.part));
       const detour = sim.monitor.isOnDetour(i);
       this.robotBody.setColorAt(i, this.color.set(detour ? C.detour : C.robot));
+      const level = this.battery(i, now);
+      const mood = level > 0.6 ? 0 : level > 0.3 ? 1 : 2;
+      this.part.makeTranslation(0, ROBOT_H / 2 + 0.005, 0.415);
+      this.mouths[mood].setMatrixAt(moodCount[mood]++, this.m2.copy(this.m).multiply(this.part));
       this.robotLed.setColorAt(i, this.color.set(detour ? 0xb79bff : sim.tasks.active[i]?.carrying ? 0x4fe0b0 : 0xff9f7a).multiplyScalar(1.7));
 
       if (sim.tasks.active[i]?.carrying) {
@@ -746,6 +768,10 @@ export class Floor3DRenderer {
     for (const t of sim.tasks.active) if (t && !t.carrying) place(t.pickup);
     this.waitingPods.count = waiting;
 
+    this.mouths.forEach((mesh, k) => {
+      mesh.count = moodCount[k];
+      mesh.instanceMatrix.needsUpdate = true;
+    });
     for (const mesh of [this.robotBody, this.robotTop, this.robotNose, this.robotLed, this.carriedPods, this.waitingPods]) mesh.instanceMatrix.needsUpdate = true;
     for (const mesh of [this.robotBody, this.robotLed]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 

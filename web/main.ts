@@ -154,6 +154,7 @@ function updateRobotPanel(): void {
     <dt>Position</dt><dd>${cellLabel(sim.positions[selected])}</dd>
     <dt>Heading to</dt><dd>${cellLabel(goal)}</dd>
     <dt>Distance left</dt><dd>${remaining} cells</dd>
+    ${renderer3d ? `<dt>Battery</dt><dd>${Math.round(renderer3d.battery(selected) * 100)}% ${['🙂', '😑', '🙁'][renderer3d.battery(selected) > 0.6 ? 0 : renderer3d.battery(selected) > 0.3 ? 1 : 2]}</dd>` : ''}
     ${task ? `<dt>Order</dt><dd>#${task.id}, ${sim.stepCount - task.createdAt} steps old</dd>` : ''}
   </dl>`;
 }
