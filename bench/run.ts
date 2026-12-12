@@ -19,6 +19,9 @@ const SEEDS = QUICK ? [1] : [1, 2, 3];
 const ROOT = new URL('../', import.meta.url);
 // Timing skips the first steps, where every new goal still needs its BFS distance map built.
 const WARMUP = 100;
+// A robot that goes longer than this many (width + height) without reaching a pickup or a
+// station counts as starved. Was 3; every row scored 100 %, so the bar told nothing apart.
+const STARVATION_FACTOR = 1.5;
 
 interface RunConfig {
   group: string;
@@ -96,8 +99,8 @@ function runOnce(config: RunConfig, seed: number): RunResult {
     detours: sim.monitor.detoursIssued,
     longestGap,
     // Success: no robot starved. Every robot reached a pickup or station at least every
-    // 3 x (width + height) steps, which rules out local deadlocks, not just full freezes.
-    success: deliveries > 0 && longestGap <= 3 * (grid.width + grid.height),
+    // STARVATION_FACTOR x (width + height) steps, which rules out local deadlocks, not just full freezes.
+    success: deliveries > 0 && longestGap <= STARVATION_FACTOR * (grid.width + grid.height),
   };
 }
 

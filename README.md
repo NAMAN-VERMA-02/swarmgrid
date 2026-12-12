@@ -105,10 +105,12 @@ every step. One language also means the same code runs in the tests, the benchma
 
 All numbers below are written by `bench/run.ts` (raw per-run data in `results/bench.json`).
 Throughput = completed deliveries per 1000 steps. Success = every robot reached a pickup or a
-station at least once every 3 × (width + height) steps; a local deadlock or starvation fails it.
+station at least once every 1.5 × (width + height) steps; a local deadlock or starvation fails it.
 "All-wait steps" = share of steps where the planner gave up and held everyone still.
 
 <!-- results:start -->
+> **Pending re-run.** The success bar was tightened from 3 × to 1.5 × (width + height). The table below is still from the 3 × run, so its Success column is too generous; `npm run bench` replaces this whole block, note included.
+
 _Measured 2026-12-09 on 12th Gen Intel(R) Core(TM) i3-1215U · Node v24.13.0 · 1000 steps × 3 seed(s) per row · timing excludes the first 100 steps._
 
 **Scaling on warehouse-10-20-10-2-1 (161×63)**
@@ -171,10 +173,10 @@ _Measured 2026-12-09 on 12th Gen Intel(R) Core(TM) i3-1215U · Node v24.13.0 · 
   and in prioritized planning, restarts with promotion do the same. The cycles it reports are
   mostly queues at busy stations that clear on their own. I kept it because it makes jams visible in the
   UI (detouring robots turn violet), but I'm not claiming a gain the data doesn't show.
-- **Success is 100% everywhere, so the bar may be too loose.** The worst per-robot gap was 675
-  steps (prioritized, 1000 robots, large map). In the UI you can still watch individual robots
-  get pushed back out of one-wide aisles by oncoming traffic for a few hundred steps. A tighter
-  starvation threshold would separate the algorithms more.
+- **Success was 100% everywhere under the old 3 × bar, so it was too loose.** The worst per-robot
+  gap was 675 steps (prioritized, 1000 robots, large map). In the UI you can still watch
+  individual robots get pushed back out of one-wide aisles by oncoming traffic for a few hundred
+  steps. The bar is now 1.5 ×; the table above has not been re-run on it yet.
 - CBS is exact but only practical for small fleets; its numbers are for scale, not comparison.
 
 Prior work and how this repo relates to it: [docs/prior-art.md](docs/prior-art.md).
