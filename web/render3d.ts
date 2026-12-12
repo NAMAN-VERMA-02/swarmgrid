@@ -25,9 +25,9 @@ export type Pov = 'overview' | 'picker' | 'robot' | 'inspector' | 'visitor';
  */
 
 const C = {
-  bg: 0x0e141b,
-  floor: 0x121920,
-  wall: 0x1c252f,
+  bg: 0xd8d3ca,
+  floor: 0xb9b3a8,
+  wall: 0x8c867c,
   robot: 0xf5a524,
   detour: 0xb59cff,
   robotTop: 0x2a2f36,
@@ -82,7 +82,7 @@ function rackTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#26313c';
+  g.fillStyle = '#5c6066';
   g.fillRect(0, 0, 64, 64);
   for (let level = 0; level < 3; level++) {
     const y = 4 + level * 21;
@@ -92,7 +92,7 @@ function rackTexture(): THREE.CanvasTexture {
     g.fillStyle = '#d9822b';
     g.fillRect(0, y + 14, 64, 3);
   }
-  g.fillStyle = '#3a4757';
+  g.fillStyle = '#7a7f86';
   g.fillRect(0, 0, 3, 64);
   g.fillRect(61, 0, 3, 64);
   const t = new THREE.CanvasTexture(c);
@@ -198,15 +198,15 @@ export class Floor3DRenderer {
     this.ao = ao;
     this.composer.addPass(ao);
     // High threshold: only the emissive bits (status LEDs, station pads, path) glow.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.5, 0.9);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.4, 0.95);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.film = new ShaderPass(FILM);
     this.composer.addPass(this.film);
 
-    this.scene.add(new THREE.HemisphereLight(0xb9d4ff, 0x1a222b, 0.65));
+    this.scene.add(new THREE.HemisphereLight(0xfff6e8, 0x8a8174, 1.1));
     // Cool rim light from the far side against the warm key: the teal/orange film look.
-    const rim = new THREE.DirectionalLight(0x6fa8ff, 0.9);
+    const rim = new THREE.DirectionalLight(0xfff0dc, 0.5);
     rim.name = 'rim';
     this.scene.add(rim);
     const sun = new THREE.DirectionalLight(0xffd2a0, 2.8);
@@ -553,7 +553,7 @@ export class Floor3DRenderer {
     for (let z = 0; z <= height; z++) pts.push(-width / 2, 0.003, z - height / 2, width / 2, 0.003, z - height / 2);
     const gridGeo = new THREE.BufferGeometry();
     gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.world.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0x9aa8b6, transparent: true, opacity: 0.03 })));
+    this.world.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0x5a554d, transparent: true, opacity: 0.08 })));
 
     // Racks (inner blocked cells) and outer walls.
     const racks: number[] = [];
@@ -685,7 +685,8 @@ export class Floor3DRenderer {
 
   draw(progress: number, selected: number, path: number[] | null, now: number): void {
     const { sim } = this;
-    const ease = progress < 0.5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2;
+    // Linear: robots keep a constant speed across cells, no stop at every cell boundary.
+    const ease = progress;
     const prev = sim.previous;
     const cur = sim.positions;
     let carried = 0;

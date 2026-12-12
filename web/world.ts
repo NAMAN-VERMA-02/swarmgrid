@@ -98,7 +98,7 @@ export function buildExterior(width: number, height: number, rackTop: THREE.Vect
   };
 
   // ---------- ground, road, lot ----------
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(W + 220, H + 220).rotateX(-Math.PI / 2), mat(0x151a1f, { roughness: 0.95 }));
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(W + 220, H + 220).rotateX(-Math.PI / 2), mat(0x9d978c, { roughness: 0.95 }));
   ground.position.y = -0.02;
   ground.receiveShadow = true;
   group.add(ground);
@@ -140,7 +140,7 @@ export function buildExterior(width: number, height: number, rackTop: THREE.Vect
   group.add(trees, trunks);
 
   // ---------- building shell ----------
-  const wallMat = mat(0x2a333d, { roughness: 0.9 });
+  const wallMat = mat(0xa39d92, { roughness: 0.9 });
   const tall = 6;
   const low = 0.9;
   box(W + 1, tall, 0.5, wallMat, 0, tall / 2, -H / 2 - 0.25); // north, tall
@@ -176,7 +176,7 @@ export function buildExterior(width: number, height: number, rackTop: THREE.Vect
 
   // ---------- roof (shown only on the visitor tour) ----------
   const roof = new THREE.Group();
-  const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(W + 1, 0.4, H + 1), mat(0x2b323a, { roughness: 0.95 }));
+  const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(W + 1, 0.4, H + 1), mat(0x8f897f, { roughness: 0.95 }));
   roofSlab.position.set(0, ROOF_Y, 0);
   roof.add(roofSlab);
   const sky = new THREE.InstancedMesh(new THREE.BoxGeometry(W * 0.8, 0.05, 0.7), new THREE.MeshBasicMaterial({ color: 0x8a7656 }), Math.floor(H / 9));

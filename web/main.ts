@@ -371,4 +371,8 @@ if (renderer3d) {
 }
 
 $<HTMLButtonElement>('stepBtn').disabled = true;
-reset().then(() => requestAnimationFrame(frame));
+reset().then(() => {
+  requestAnimationFrame(frame);
+  // Hide the loader once the first real frame is on screen.
+  requestAnimationFrame(() => requestAnimationFrame(() => $('loader').classList.add('done')));
+});

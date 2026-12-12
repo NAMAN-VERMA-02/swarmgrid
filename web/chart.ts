@@ -22,18 +22,18 @@ export function drawChart(canvas: HTMLCanvasElement, points: number[]): void {
   for (let k = 0; k <= 2; k++) {
     const value = (max * k) / 2;
     const y = bottom - ((bottom - top) * k) / 2;
-    ctx.strokeStyle = '#2a3643';
+    ctx.strokeStyle = '#d6d0c5';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(labelW, Math.round(y) + 0.5);
     ctx.lineTo(cssW, Math.round(y) + 0.5);
     ctx.stroke();
-    ctx.fillStyle = '#9aa8b6';
+    ctx.fillStyle = '#5f594f';
     ctx.fillText(Intl.NumberFormat('en-US', { notation: 'compact' }).format(value), 0, y);
   }
 
   if (points.length < 2) {
-    ctx.fillStyle = '#9aa8b6';
+    ctx.fillStyle = '#5f594f';
     ctx.fillText('Collecting…', labelW + 8, (top + bottom) / 2);
     return;
   }
