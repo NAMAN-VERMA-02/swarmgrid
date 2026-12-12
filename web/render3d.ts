@@ -79,24 +79,76 @@ function podTexture(): THREE.CanvasTexture {
 
 /** Steel racking: dark uprights, orange beams, cartons on each level. */
 function rackTexture(): THREE.CanvasTexture {
+  // One rack bay face: sage uprights, coral beams, three levels of kraft cartons in
+  // varied sizes with tape and a soft shadow under each, so it reads at any distance.
+  const S = 256;
   const c = document.createElement('canvas');
-  c.width = c.height = 64;
+  c.width = c.height = S;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#aab5ae';
-  g.fillRect(0, 0, 64, 64);
+  g.fillStyle = '#e9e4da'; // back panel
+  g.fillRect(0, 0, S, S);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   for (let level = 0; level < 3; level++) {
-    const y = 4 + level * 21;
-    g.fillStyle = '#e4ccaa';
-    g.fillRect(6, y, 22, 13);
-    g.fillRect(34, y + 3, 24, 10);
-    g.fillStyle = '#f2a99a';
-    g.fillRect(0, y + 14, 64, 3);
+    const floorY = 78 + level * 84; // beam top of this level
+    let x = 16;
+    while (x < S - 30) {
+      const w = 36 + Math.floor(rnd() * 34);
+      const h = 34 + Math.floor(rnd() * 28);
+      if (x + w > S - 14) break;
+      const y = floorY - h;
+      g.fillStyle = 'rgba(80,60,40,0.18)';
+      g.fillRect(x + 3, floorY - 4, w, 4); // contact shadow
+      g.fillStyle = ['#ddbf95', '#e6cba4', '#d3b388'][Math.floor(rnd() * 3)];
+      g.fillRect(x, y, w, h);
+      g.fillStyle = 'rgba(255,255,255,0.25)';
+      g.fillRect(x, y, w, 4); // top light
+      g.fillStyle = '#c9a676';
+      g.fillRect(x + w / 2 - 3, y, 6, h); // tape
+      if (rnd() > 0.5) {
+        g.fillStyle = '#fffaf2';
+        g.fillRect(x + 6, y + h - 16, 14, 9); // label
+      }
+      x += w + 6;
+    }
+    g.fillStyle = '#ef9c88'; // beam
+    g.fillRect(0, floorY, S, 8);
+    g.fillStyle = '#d9826e';
+    g.fillRect(0, floorY + 8, S, 2);
   }
-  g.fillStyle = '#c3ccc5';
-  g.fillRect(0, 0, 3, 64);
-  g.fillRect(61, 0, 3, 64);
+  g.fillStyle = '#b9c4bc'; // uprights
+  g.fillRect(0, 0, 10, S);
+  g.fillRect(S - 10, 0, 10, S);
+  g.fillStyle = '#a4b0a7';
+  for (let y = 6; y < S; y += 14) {
+    g.fillRect(3, y, 4, 6);
+    g.fillRect(S - 7, y, 4, 6);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+/** Rack seen from above: four carton tops with tape, on a sage frame. */
+function rackTopTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#b9c4bc';
+  g.fillRect(0, 0, 128, 128);
+  const tones = ['#e6cba4', '#ddbf95', '#d9b98e', '#e9d1ad'];
+  [[8, 8], [68, 8], [8, 68], [68, 68]].forEach(([x, y], k) => {
+    g.fillStyle = tones[k];
+    g.fillRect(x, y, 52, 52);
+    g.fillStyle = '#c9a676';
+    g.fillRect(x + 23, y, 6, 52); // tape
+    g.fillStyle = 'rgba(80,60,40,0.12)';
+    g.fillRect(x, y + 48, 52, 4);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
   return t;
 }
 
@@ -154,6 +206,9 @@ export class Floor3DRenderer {
   private carriedPods!: THREE.InstancedMesh;
   private waitingPods!: THREE.InstancedMesh;
   private headings = new Float32Array(0);
+  private wasCarrying = new Uint8Array(0);
+  private liftStart = new Float64Array(0);
+  private drops: { x: number; z: number; start: number }[] = [];
   private selectRing: THREE.Mesh;
   private goalRing: THREE.Mesh;
   private pathLine: THREE.Line;
@@ -256,6 +311,9 @@ export class Floor3DRenderer {
     this.sim = sim;
     this.buildWorld();
     this.headings = new Float32Array(sim.positions.length);
+    this.wasCarrying = new Uint8Array(sim.positions.length);
+    this.liftStart = new Float64Array(sim.positions.length);
+    this.drops = [];
     this.resize();
     if (!sameMap) this.frameCamera();
   }
@@ -577,7 +635,7 @@ export class Floor3DRenderer {
       (x === 0 || y === 0 || x === width - 1 || y === height - 1 ? walls : racks).push(c);
     }
     const rackMat = new THREE.MeshStandardMaterial({ map: this.rackTex, roughness: 0.8, metalness: 0.2 });
-    const rackTopMat = new THREE.MeshStandardMaterial({ color: 0xd3d9d2, roughness: 0.7 });
+    const rackTopMat = new THREE.MeshStandardMaterial({ map: rackTopTexture(), roughness: 0.8 });
     // Side faces get the racking texture, top and bottom a plain colour.
     const rackMesh = this.instanced(new RoundedBoxGeometry(0.96, 1.5, 0.96, 2, 0.035).translate(0, 0.75, 0), [rackMat, rackMat, rackTopMat, rackTopMat, rackMat, rackMat], racks.length);
     racks.forEach((c, i) => rackMesh.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
@@ -661,7 +719,7 @@ export class Floor3DRenderer {
       new THREE.MeshStandardMaterial({ map: this.podTex, roughness: 0.85, envMapIntensity: 0.15, emissive: 0x0b2a66, emissiveIntensity: 0.2 }),
       new THREE.MeshStandardMaterial({ color: 0x1b2a3d, metalness: 0.5 }),
     ];
-    this.carriedPods = this.instanced(podGeometry(), podMats, n);
+    this.carriedPods = this.instanced(podGeometry(), podMats, n * 2);
     this.waitingPods = this.instanced(podGeometry(), podMats, Math.max(1, layout.pods.length));
 
     this.dynamicObstacles = undefined;
@@ -750,11 +808,25 @@ export class Floor3DRenderer {
       this.mouths[mood].setMatrixAt(moodCount[mood]++, this.m2.copy(this.m).multiply(this.part));
       this.robotLed.setColorAt(i, this.color.set(detour ? 0xb79bff : sim.tasks.active[i]?.carrying ? 0x4fe0b0 : 0xff9f7a).multiplyScalar(1.7));
 
-      if (sim.tasks.active[i]?.carrying) {
-        // The pod sits on the lift plate, raised a little off its legs.
-        this.part.makeTranslation(0, ROBOT_H + 0.07 - POD_LEGS + LIFT, 0);
-        this.carriedPods.setMatrixAt(carried++, this.m.clone().multiply(this.part));
+      const carrying = !!sim.tasks.active[i]?.carrying;
+      if (carrying && !this.wasCarrying[i]) this.liftStart[i] = now;
+      if (!carrying && this.wasCarrying[i]) this.drops.push({ x, z, start: now });
+      this.wasCarrying[i] = carrying ? 1 : 0;
+      if (carrying) {
+        // Like a real Kiva drive, the robot turns under the pod; the pod itself never
+        // rotates. It rises off its legs over 0.4 s instead of jumping up.
+        const t = Math.min(1, (now - this.liftStart[i]) / 400);
+        const rise = (ROBOT_H + 0.07 - POD_LEGS + LIFT) * (1 - (1 - t) ** 3);
+        this.carriedPods.setMatrixAt(carried++, this.m2.makeTranslation(x, rise, z));
       }
+    }
+    // Delivered pods settle down at the station for 0.5 s before they leave the scene.
+    this.drops = this.drops.filter((d) => now - d.start < 500);
+    const top = ROBOT_H + 0.07 - POD_LEGS + LIFT;
+    for (const d of this.drops) {
+      if (carried >= this.carriedPods.instanceMatrix.count) break;
+      const t = (now - d.start) / 500;
+      this.carriedPods.setMatrixAt(carried++, this.m2.compose(this.v.set(d.x, top * (1 - t), d.z), this.q.identity(), this.v2.set(1, 1 - t * t, 1)));
     }
     this.carriedPods.count = carried;
 
