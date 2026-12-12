@@ -64,7 +64,7 @@ function podTexture(): THREE.CanvasTexture {
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
   // Mostly blue with small bins, so pods still read as blue from far away.
-  g.fillStyle = '#86b8f0';
+  g.fillStyle = '#6ea4ea'; // a step deeper than before so pods stand apart from the sage racks
   g.fillRect(0, 0, 128, 128);
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 3; col++) {
@@ -85,7 +85,7 @@ function rackTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#e9e4da'; // back panel
+  g.fillStyle = '#dfe8de'; // back panel, pale sage
   g.fillRect(0, 0, S, S);
   let seed = 7;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -116,10 +116,10 @@ function rackTexture(): THREE.CanvasTexture {
     g.fillStyle = '#d9826e';
     g.fillRect(0, floorY + 8, S, 2);
   }
-  g.fillStyle = '#b9c4bc'; // uprights
+  g.fillStyle = '#a6c4a9'; // uprights
   g.fillRect(0, 0, 10, S);
   g.fillRect(S - 10, 0, 10, S);
-  g.fillStyle = '#a4b0a7';
+  g.fillStyle = '#8fb093';
   for (let y = 6; y < S; y += 14) {
     g.fillRect(3, y, 4, 6);
     g.fillRect(S - 7, y, 4, 6);
@@ -135,21 +135,30 @@ function rackTopTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#b9c4bc';
+  // Wider sage frame and smaller cartons than before: from above, racks read green, pods blue.
+  g.fillStyle = '#a6c4a9';
   g.fillRect(0, 0, 128, 128);
   const tones = ['#e6cba4', '#ddbf95', '#d9b98e', '#e9d1ad'];
-  [[8, 8], [68, 8], [8, 68], [68, 68]].forEach(([x, y], k) => {
+  [[14, 14], [70, 14], [14, 70], [70, 70]].forEach(([x, y], k) => {
     g.fillStyle = tones[k];
-    g.fillRect(x, y, 52, 52);
+    g.fillRect(x, y, 44, 44);
     g.fillStyle = '#c9a676';
-    g.fillRect(x + 23, y, 6, 52); // tape
+    g.fillRect(x + 19, y, 6, 44); // tape
     g.fillStyle = 'rgba(80,60,40,0.12)';
-    g.fillRect(x, y + 48, 52, 4);
+    g.fillRect(x, y + 40, 44, 4);
   });
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
+}
+
+/** Intel, Mali and Adreno GPUs, read from the unmasked renderer string when the browser exposes it. */
+function isIntegratedGpu(renderer: THREE.WebGLRenderer): boolean {
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  return /intel|uhd|iris|mali|adreno/i.test(name);
 }
 
 function podGeometry(): THREE.BufferGeometry {
@@ -175,10 +184,12 @@ export class Floor3DRenderer {
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
   private film: ShaderPass;
-  private ao: N8AOPass;
+  private ao: N8AOPass | null = null;
   private frameTimes: number[] = [];
   private lastFrame = 0;
   private robotLed!: THREE.InstancedMesh;
+  /** Flat status ring on top of each robot (or its pod), readable from the far overview. */
+  private statusRing!: THREE.InstancedMesh;
   /** Mouths: [happy, flat, sad], chosen per robot from its battery level (see battery()). */
   private mouths: THREE.InstancedMesh[] = [];
   private intro: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
@@ -245,19 +256,26 @@ export class Floor3DRenderer {
     this.scene.add(this.world);
 
     this.composer = new EffectComposer(this.renderer);
-    // N8AO renders the scene plus screen-space ambient occlusion: contact shadows under
-    // robots and pods, darker aisles between racks. This is most of the "real" look.
-    const ao = new N8AOPass(this.scene, this.camera, 1, 1);
-    ao.configuration.aoRadius = 1.6;
-    ao.configuration.distanceFalloff = 0.6;
-    ao.configuration.intensity = 3.2;
-    ao.configuration.gammaCorrection = false; // OutputPass does it
-    ao.configuration.halfRes = true;
-    ao.setQualityMode('Low');
-    this.ao = ao;
-    this.composer.addPass(ao);
+    // Integrated and mobile GPUs ran this at 6-9 fps before adaptQuality caught up, so they
+    // start with AO and bloom off. Everything else starts high and adapts down if needed.
+    const low = isIntegratedGpu(this.renderer);
+    if (low) this.composer.addPass(new RenderPass(this.scene, this.camera));
+    else {
+      // N8AO renders the scene plus screen-space ambient occlusion: contact shadows under
+      // robots and pods, darker aisles between racks. This is most of the "real" look.
+      const ao = new N8AOPass(this.scene, this.camera, 1, 1);
+      ao.configuration.aoRadius = 1.6;
+      ao.configuration.distanceFalloff = 0.6;
+      ao.configuration.intensity = 3.2;
+      ao.configuration.gammaCorrection = false; // OutputPass does it
+      ao.configuration.halfRes = true;
+      ao.setQualityMode('Low');
+      this.ao = ao;
+      this.composer.addPass(ao);
+    }
     // High threshold: only the emissive bits (status LEDs, station pads, path) glow.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.4, 0.95);
+    this.bloom.enabled = !low;
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.film = new ShaderPass(FILM);
@@ -323,9 +341,9 @@ export class Floor3DRenderer {
   private frameCamera(): void {
     const { width, height } = this.sim.grid;
     // The whole map is too far away to read robots, so open on the busy left edge
-    // (picking stations) at about 60 cells across; scrolling out shows the rest.
+    // (picking stations) at about 40 cells across; scrolling out shows the rest.
     const whole = Math.max(width / Math.max(this.camera.aspect, 0.6), height * 1.4);
-    const span = Math.min(whole, 62);
+    const span = Math.min(whole, 40);
     const d = span / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     // Look in from behind the left wall: the station row runs across the foreground with
     // its workers, and robots stream back into the rack field.
@@ -562,10 +580,11 @@ export class Floor3DRenderer {
     const mean = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
     this.frameTimes = [];
     if (mean < 33) return;
-    if (this.ao.enabled) {
+    if (this.ao) {
       // N8AOPass also draws the scene, so swap a plain RenderPass in for it.
-      this.ao.enabled = false;
       this.composer.removePass(this.ao);
+      this.ao.dispose();
+      this.ao = null;
       this.composer.insertPass(new RenderPass(this.scene, this.camera), 0);
     }
     else if (this.bloom.enabled) this.bloom.enabled = false;
@@ -707,6 +726,8 @@ export class Floor3DRenderer {
       this.instanced(arc().translate(0, -0.03, 0), mouthMat, n, false), // sad
     ];
     this.robotLed.setColorAt(0, this.color.set(C.robot));
+    this.statusRing = this.instanced(new THREE.RingGeometry(0.15, 0.3, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n, false);
+    this.statusRing.setColorAt(0, this.color.set(C.robot));
 
     // Pods: one mesh for pods riding on robots, one for pods waiting in the aisles.
     // Low env reflection keeps the pods saturated blue instead of washing out to white.
@@ -801,10 +822,11 @@ export class Floor3DRenderer {
       const mood = level > 0.6 ? 0 : level > 0.3 ? 1 : 2;
       this.part.makeTranslation(0, ROBOT_H / 2 + 0.005, 0.415);
       this.mouths[mood].setMatrixAt(moodCount[mood]++, this.m2.copy(this.m).multiply(this.part));
-      if (sim.power?.isCharging(i, cur)) {
-        // Charging: eyes breathe green.
-        this.robotLed.setColorAt(i, this.color.set(0x5dff9a).multiplyScalar(0.9 + 0.9 * (0.5 + 0.5 * Math.sin(now / 350 + i))));
-      } else this.robotLed.setColorAt(i, this.color.set(detour ? 0xb79bff : sim.tasks.active[i]?.carrying ? 0x4fe0b0 : 0xff9f7a).multiplyScalar(1.7));
+      const charging = !!sim.power?.isCharging(i, cur);
+      const status = charging ? 0x5dff9a : detour ? 0xb79bff : sim.tasks.active[i]?.carrying ? 0x4fe0b0 : 0xff9f7a;
+      this.statusRing.setColorAt(i, this.color.set(status));
+      // Charging: eyes breathe green. Otherwise a steady glow for the bloom.
+      this.robotLed.setColorAt(i, this.color.set(status).multiplyScalar(charging ? 0.9 + 0.9 * (0.5 + 0.5 * Math.sin(now / 350 + i)) : 1.7));
 
       const carrying = !!sim.tasks.active[i]?.carrying;
       if (carrying && !this.wasCarrying[i]) this.liftStart[i] = now;
@@ -816,7 +838,8 @@ export class Floor3DRenderer {
         const t = Math.min(1, (now - this.liftStart[i]) / 400);
         const rise = (ROBOT_H + 0.07 - POD_LEGS + LIFT) * (1 - (1 - t) ** 3);
         this.carriedPods.setMatrixAt(carried++, this.m2.makeTranslation(x, rise, z));
-      }
+        this.statusRing.setMatrixAt(i, this.m2.makeTranslation(x, rise + POD_LEGS + 0.79, z)); // on the pod's roof
+      } else this.statusRing.setMatrixAt(i, this.m2.makeTranslation(x, ROBOT_H + 0.075, z));
     }
     // Delivered pods settle down at the station for 0.5 s before they leave the scene.
     this.drops = this.drops.filter((d) => now - d.start < 500);
@@ -842,8 +865,8 @@ export class Floor3DRenderer {
       mesh.count = moodCount[k];
       mesh.instanceMatrix.needsUpdate = true;
     });
-    for (const mesh of [this.robotBody, this.robotTop, this.robotNose, this.robotLed, this.carriedPods, this.waitingPods]) mesh.instanceMatrix.needsUpdate = true;
-    for (const mesh of [this.robotBody, this.robotLed]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    for (const mesh of [this.robotBody, this.robotTop, this.robotNose, this.robotLed, this.statusRing, this.carriedPods, this.waitingPods]) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [this.robotBody, this.robotLed, this.statusRing]) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 
     this.drawSelection(selected, path, now, ease);
     this.runIntro(now);
@@ -928,10 +951,5 @@ export class Floor3DRenderer {
       }
     });
     return best;
-  }
-
-  /** True if the pointer moved enough between down and up to count as an orbit drag, not a click. */
-  static isDrag(down: { x: number; y: number } | null, e: MouseEvent): boolean {
-    return !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
   }
 }

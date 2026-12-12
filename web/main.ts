@@ -10,9 +10,9 @@ import { Simulation } from '../src/core/sim.ts';
 import type { AssignmentPolicy } from '../src/core/tasks.ts';
 import { drawChart } from './chart.ts';
 import { FloorRenderer } from './render.ts';
-import { Floor3DRenderer } from './render3d.ts';
+// Types only: the three.js code is a separate chunk, loaded in boot() after the 2D UI is up.
+import type { Floor3DRenderer, Pov } from './render3d.ts';
 import { Ambience } from './sound.ts';
-import type { Pov } from './render3d.ts';
 import { SECRETS } from './world.ts';
 const mapText = new Map<string, string>();
 async function loadMap(name: string): Promise<string> {
@@ -34,16 +34,26 @@ const floor3dCanvas = $<HTMLCanvasElement>('floor3d');
 const chartCanvas = $<HTMLCanvasElement>('chart');
 const floorEl = floorCanvas.parentElement!;
 const renderer2d = new FloorRenderer(floorCanvas);
-// WebGL can be missing (old GPU, blocked drivers); fall back to the 2D floor then.
-let renderer3d: Floor3DRenderer | null = null;
-try {
-  renderer3d = new Floor3DRenderer(floor3dCanvas);
-} catch {
-  floorEl.dataset.view = '2d';
-  (document.querySelector('input[name="view"][value="2d"]') as HTMLInputElement).checked = true;
-  (document.querySelector('input[name="view"][value="3d"]') as HTMLInputElement).disabled = true;
+let renderer3d: Floor3DRenderer | null = null; // set in boot() once the 3D chunk has loaded
+let renderer: FloorRenderer | Floor3DRenderer = renderer2d;
+
+/** WebGL can be missing (old GPU, blocked drivers) or the chunk can fail to load; stay on the 2D floor then. */
+async function load3d(): Promise<void> {
+  try {
+    const { Floor3DRenderer } = await import('./render3d.ts');
+    renderer3d = new Floor3DRenderer(floor3dCanvas);
+    if (radio('view') === '3d') renderer = renderer3d;
+  } catch {
+    floorEl.dataset.view = '2d';
+    (document.querySelector('input[name="view"][value="2d"]') as HTMLInputElement).checked = true;
+    (document.querySelector('input[name="view"][value="3d"]') as HTMLInputElement).disabled = true;
+  }
 }
-let renderer: FloorRenderer | Floor3DRenderer = renderer3d ?? renderer2d;
+
+/** True if the pointer moved enough between down and up to count as an orbit drag, not a click. */
+function isDrag(down: { x: number; y: number } | null, e: MouseEvent): boolean {
+  return !!down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
+}
 
 let sim: Simulation;
 let playing = true;
@@ -181,12 +191,12 @@ floor3dCanvas.addEventListener('pointerdown', (e) => (pointerDown = { x: e.clien
 
 function onFloorClick(event: MouseEvent): void {
   // In 3D a drag orbits the camera; only a still click picks.
-  if (event.currentTarget === floor3dCanvas && Floor3DRenderer.isDrag(pointerDown, event)) return;
+  if (event.currentTarget === floor3dCanvas && isDrag(pointerDown, event)) return;
   const canvas = event.currentTarget as HTMLCanvasElement;
   const rect = canvas.getBoundingClientRect();
   const px = event.clientX - rect.left;
   const py = event.clientY - rect.top;
-  if (renderer === renderer3d) {
+  if (renderer3d && renderer === renderer3d) {
     const secret = renderer3d.secretAt(px, py);
     if (secret) {
       showSecret(secret);
@@ -371,17 +381,22 @@ const tick = () => ($('clock').textContent = `${pad(new Date().getHours())}:${pa
 tick();
 window.setInterval(tick, 10000);
 
-if (renderer3d) {
-  renderer3d.waitingForShift = true;
-  app.classList.add('shifting');
-  $('shift').hidden = false;
-  setHero(false);
-  $('heroShow').hidden = true;
-}
-
 $<HTMLButtonElement>('stepBtn').disabled = true;
-reset().then(() => {
+
+async function boot(): Promise<void> {
+  // The 2D floor and the rail work on their own; start them while three.js downloads.
+  await reset();
   requestAnimationFrame(frame);
+  await load3d();
+  if (renderer3d) {
+    renderer3d.waitingForShift = true; // before setSimulation, so it skips the intro swing
+    renderer3d.setSimulation(sim);
+    app.classList.add('shifting');
+    $('shift').hidden = false;
+    setHero(false);
+    $('heroShow').hidden = true;
+  }
   // Hide the loader once the first real frame is on screen.
   requestAnimationFrame(() => requestAnimationFrame(() => $('loader').classList.add('done')));
-});
+}
+void boot();
