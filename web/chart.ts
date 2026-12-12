@@ -1,4 +1,4 @@
-/** Throughput line chart: amber line over a soft fill, three labelled gridlines. */
+/** Throughput line chart: coral line over a soft fill, three labelled gridlines. */
 export function drawChart(canvas: HTMLCanvasElement, points: number[]): void {
   const dpr = window.devicePixelRatio || 1;
   const cssW = canvas.clientWidth;
@@ -48,11 +48,11 @@ export function drawChart(canvas: HTMLCanvasElement, points: number[]): void {
   ctx.lineTo(x(0), bottom);
   ctx.closePath();
   const fill = ctx.createLinearGradient(0, top, 0, bottom);
-  fill.addColorStop(0, 'rgba(245, 165, 36, 0.28)');
-  fill.addColorStop(1, 'rgba(245, 165, 36, 0)');
+  fill.addColorStop(0, 'rgba(232, 102, 79, 0.24)');
+  fill.addColorStop(1, 'rgba(232, 102, 79, 0)');
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.strokeStyle = '#f5a524';
+  ctx.strokeStyle = '#e8664f';
   ctx.lineWidth = 1.8;
   ctx.stroke(line);
 }

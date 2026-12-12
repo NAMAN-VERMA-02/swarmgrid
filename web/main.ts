@@ -81,6 +81,8 @@ async function reset(): Promise<void> {
   renderer2d.setSimulation(sim);
   renderer3d?.setSimulation(sim);
   $('heroCount').textContent = String(s.robots);
+  const algoName = { pibt: 'PIBT', pp: 'Prioritized', cbs: 'CBS' }[s.algorithm];
+  $('setupSummary').textContent = `${algoName} · ${s.robots} robots · ${grid.width}×${grid.height}${s.battery ? ' · battery' : ''}`;
   selected = -1;
   chartPoints = [];
   msSmoothed = 0;
