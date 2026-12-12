@@ -148,8 +148,8 @@ export function buildExterior(width: number, height: number, rackTop: THREE.Vect
   box(W + 1, low, 0.5, wallMat, 0, low / 2, H / 2 + 0.25); // south, cutaway
   box(0.5, low, H + 1, wallMat, -W / 2 - 0.25, low / 2, 0); // west, cutaway
   // Cut faces of the low walls get a hatch colour, the architect's-model look.
-  box(W + 1, 0.05, 0.5, mat(0xf5a524, { emissive: 0xf5a524, emissiveIntensity: 0.25 }), 0, low + 0.02, H / 2 + 0.25);
-  box(0.5, 0.05, H + 1, mat(0xf5a524, { emissive: 0xf5a524, emissiveIntensity: 0.25 }), -W / 2 - 0.25, low + 0.02, 0);
+  box(W + 1, 0.05, 0.5, mat(0xf0a090), 0, low + 0.02, H / 2 + 0.25);
+  box(0.5, 0.05, H + 1, mat(0xf0a090), -W / 2 - 0.25, low + 0.02, 0);
 
   // Loading docks on the east wall, trucks backed up to them.
   const truckWhite = mat(0x9aa3ab, { roughness: 0.8 }); // grey, or the bloom turns it into a lamp
@@ -169,7 +169,7 @@ export function buildExterior(width: number, height: number, rackTop: THREE.Vect
   const catwalkZ = -H / 2 + Math.round(H * 0.28) + 0.5;
   const catwalkY = 4.2;
   box(W - 2, 0.08, 1.3, mat(0x5a6570, { metalness: 0.6, roughness: 0.5 }), 0, catwalkY, catwalkZ);
-  for (const dz of [-0.62, 0.62]) box(W - 2, 0.05, 0.05, mat(0xf5a524), 0, catwalkY + 1, catwalkZ + dz);
+  for (const dz of [-0.62, 0.62]) box(W - 2, 0.05, 0.05, mat(0xf0a090), 0, catwalkY + 1, catwalkZ + dz);
   const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, catwalkY, 0.08).translate(0, catwalkY / 2, 0), mat(0x3a434c), Math.floor(W / 12) + 1);
   for (let i = 0; i < posts.count; i++) posts.setMatrixAt(i, new THREE.Matrix4().makeTranslation(-W / 2 + 1 + i * 12, 0, catwalkZ - 0.7));
   group.add(posts);

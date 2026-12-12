@@ -26,12 +26,12 @@ export type Pov = 'overview' | 'picker' | 'robot' | 'inspector' | 'visitor';
 
 const C = {
   bg: 0xd8d3ca,
-  floor: 0xb9b3a8,
+  floor: 0xc4b8a4, // warm sand, darker than the cream robots so they read
   wall: 0x8c867c,
-  robot: 0xf5a524,
-  detour: 0xb59cff,
-  robotTop: 0x2a2f36,
-  station: 0x3fd0c0,
+  robot: 0xfff4e6, // cream shell; status shows in the eyes
+  detour: 0xd9c9ff,
+  robotTop: 0xf2b8a8,
+  station: 0x6fd8b8,
   worker: 0xdfe5ea,
   vest: 0xd8ff3e,
   dropped: 0xff6b5e,
@@ -64,11 +64,11 @@ function podTexture(): THREE.CanvasTexture {
   c.width = c.height = 128;
   const g = c.getContext('2d')!;
   // Mostly blue with small bins, so pods still read as blue from far away.
-  g.fillStyle = '#1f56c2';
+  g.fillStyle = '#86b8f0';
   g.fillRect(0, 0, 128, 128);
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 3; col++) {
-      g.fillStyle = (row + col) % 3 === 0 ? '#c98a2c' : '#d9a23a';
+      g.fillStyle = ['#ffc2d1', '#b8ecd4', '#ffe3a3'][(row + col) % 3];
       g.fillRect(14 + col * 38, 14 + row * 30, 24, 12);
     }
   }
@@ -82,17 +82,17 @@ function rackTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#5c6066';
+  g.fillStyle = '#aab5ae';
   g.fillRect(0, 0, 64, 64);
   for (let level = 0; level < 3; level++) {
     const y = 4 + level * 21;
-    g.fillStyle = '#8a6a43';
+    g.fillStyle = '#e4ccaa';
     g.fillRect(6, y, 22, 13);
     g.fillRect(34, y + 3, 24, 10);
-    g.fillStyle = '#d9822b';
+    g.fillStyle = '#f2a99a';
     g.fillRect(0, y + 14, 64, 3);
   }
-  g.fillStyle = '#7a7f86';
+  g.fillStyle = '#c3ccc5';
   g.fillRect(0, 0, 3, 64);
   g.fillRect(61, 0, 3, 64);
   const t = new THREE.CanvasTexture(c);
@@ -163,6 +163,8 @@ export class Floor3DRenderer {
 
   private m = new THREE.Matrix4();
   private part = new THREE.Matrix4();
+  private m2 = new THREE.Matrix4();
+  private v2 = new THREE.Vector3();
   private q = new THREE.Quaternion();
   private v = new THREE.Vector3();
   private one = new THREE.Vector3(1, 1, 1);
@@ -177,7 +179,7 @@ export class Floor3DRenderer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.2;
+    this.renderer.toneMappingExposure = 1.0;
     this.scene.background = new THREE.Color(C.bg);
     // Soft studio reflections on the glossy floor and robot bodies.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -204,7 +206,7 @@ export class Floor3DRenderer {
     this.film = new ShaderPass(FILM);
     this.composer.addPass(this.film);
 
-    this.scene.add(new THREE.HemisphereLight(0xfff6e8, 0x8a8174, 1.1));
+    this.scene.add(new THREE.HemisphereLight(0xfff6e8, 0x8a8174, 0.85));
     // Cool rim light from the far side against the warm key: the teal/orange film look.
     const rim = new THREE.DirectionalLight(0xfff0dc, 0.5);
     rim.name = 'rim';
@@ -565,7 +567,7 @@ export class Floor3DRenderer {
       (x === 0 || y === 0 || x === width - 1 || y === height - 1 ? walls : racks).push(c);
     }
     const rackMat = new THREE.MeshStandardMaterial({ map: this.rackTex, roughness: 0.8, metalness: 0.2 });
-    const rackTopMat = new THREE.MeshStandardMaterial({ color: 0x33404d, roughness: 0.7 });
+    const rackTopMat = new THREE.MeshStandardMaterial({ color: 0xd3d9d2, roughness: 0.7 });
     // Side faces get the racking texture, top and bottom a plain colour.
     const rackMesh = this.instanced(new RoundedBoxGeometry(0.96, 1.5, 0.96, 2, 0.035).translate(0, 0.75, 0), [rackMat, rackMat, rackTopMat, rackTopMat, rackMat, rackMat], racks.length);
     racks.forEach((c, i) => rackMesh.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
@@ -580,7 +582,7 @@ export class Floor3DRenderer {
     const charger = this.instanced(new THREE.BoxGeometry(0.5, 0.9, 0.18).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x2b333c, metalness: 0.5, roughness: 0.4 }), bays.length);
     const chargerLed = this.instanced(new THREE.BoxGeometry(0.3, 0.06, 0.02).translate(0, 0.72, 0.1), new THREE.MeshBasicMaterial({ color: 0x5dff9a, toneMapped: false }), bays.length, false);
     const parked = bays.filter((_, i) => i % 4 === 1);
-    const parkedBody = this.instanced(new RoundedBoxGeometry(0.78, ROBOT_H, 0.78, 3, 0.07).translate(0, ROBOT_H / 2 + 0.47, 0), new THREE.MeshStandardMaterial({ color: C.robot, roughness: 0.45 }), parked.length);
+    const parkedBody = this.instanced(new RoundedBoxGeometry(0.78, ROBOT_H, 0.78, 4, 0.12).translate(0, ROBOT_H / 2 + 0.47, 0), new THREE.MeshStandardMaterial({ color: C.robot, roughness: 0.35 }), parked.length);
     bays.forEach((x, i) => {
       const bx = x - width / 2 + 0.5;
       const bz = -height / 2 + 0.5;
@@ -626,12 +628,14 @@ export class Floor3DRenderer {
 
     // Robots: body, lift plate, and a dark nose that shows which way it faces.
     const n = this.sim.positions.length;
-    this.robotBody = this.instanced(new RoundedBoxGeometry(0.78, ROBOT_H, 0.78, 3, 0.07).translate(0, ROBOT_H / 2 + 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 }), n);
+    this.robotBody = this.instanced(new RoundedBoxGeometry(0.78, ROBOT_H, 0.78, 4, 0.12).translate(0, ROBOT_H / 2 + 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 }), n);
     this.robotBody.setColorAt(0, this.color.set(C.robot)); // allocates instanceColor
     this.robotTop = this.instanced(new THREE.CylinderGeometry(0.27, 0.27, 0.05, 20).translate(0, ROBOT_H + 0.045, 0), new THREE.MeshStandardMaterial({ color: C.robotTop, metalness: 0.6, roughness: 0.4 }), n);
-    this.robotNose = this.instanced(new THREE.BoxGeometry(0.5, 0.09, 0.04).translate(0, ROBOT_H / 2 + 0.03, 0.4), new THREE.MeshBasicMaterial({ color: 0x0b0f14 }), n, false);
+    // Face: a dark rounded screen on the front with two glowing eyes.
+    this.robotNose = this.instanced(new RoundedBoxGeometry(0.48, 0.17, 0.05, 2, 0.025).translate(0, ROBOT_H / 2 + 0.03, 0.385), new THREE.MeshStandardMaterial({ color: 0x2e2a35, roughness: 0.25 }), n, false);
     // Status LED strip on the nose: amber driving, teal carrying, violet detouring. It feeds the bloom.
-    this.robotLed = this.instanced(new THREE.BoxGeometry(0.36, 0.035, 0.02).translate(0, ROBOT_H / 2 + 0.03, 0.425), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n, false);
+    const eyes = mergeGeometries([-0.1, 0.1].map((x) => new THREE.SphereGeometry(0.042, 12, 8).scale(1, 1.25, 0.5).translate(x, 0, 0)));
+    this.robotLed = this.instanced(eyes, new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), n, false);
     this.robotLed.setColorAt(0, this.color.set(C.robot));
 
     // Pods: one mesh for pods riding on robots, one for pods waiting in the aisles.
@@ -715,10 +719,14 @@ export class Floor3DRenderer {
       this.robotBody.setMatrixAt(i, this.m);
       this.robotTop.setMatrixAt(i, this.m);
       this.robotNose.setMatrixAt(i, this.m);
-      this.robotLed.setMatrixAt(i, this.m);
+      // Eyes sit on the face; each robot blinks on its own rhythm.
+      const blink = ((now / 1000 + i * 0.731) % 4.2) < 0.13 ? 0.12 : 1;
+      this.part.compose(this.v.set(0, ROBOT_H / 2 + 0.035, 0.415), this.q.identity(), this.v2.set(1, blink, 1));
+      this.q.setFromAxisAngle(this.up, this.headings[i]);
+      this.robotLed.setMatrixAt(i, this.m2.copy(this.m).multiply(this.part));
       const detour = sim.monitor.isOnDetour(i);
       this.robotBody.setColorAt(i, this.color.set(detour ? C.detour : C.robot));
-      this.robotLed.setColorAt(i, this.color.set(detour ? C.detour : sim.tasks.active[i]?.carrying ? C.station : C.robot).multiplyScalar(2.2));
+      this.robotLed.setColorAt(i, this.color.set(detour ? 0xb79bff : sim.tasks.active[i]?.carrying ? 0x4fe0b0 : 0xff9f7a).multiplyScalar(1.7));
 
       if (sim.tasks.active[i]?.carrying) {
         // The pod sits on the lift plate, raised a little off its legs.
@@ -751,8 +759,8 @@ export class Floor3DRenderer {
     const fog = this.scene.fog as THREE.Fog | null;
     if (fog) {
       const dist = this.camera.position.distanceTo(this.controls.target);
-      fog.near = dist * 0.9 + 6;
-      fog.far = dist * 3.2 + 40;
+      fog.near = dist * 1.6 + 16;
+      fog.far = dist * 5 + 90;
     }
     this.controls.update();
     this.film.uniforms.time.value = (now / 1000) % 100; // moving grain, like film
