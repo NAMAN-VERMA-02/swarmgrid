@@ -354,6 +354,8 @@ function endShift(): void {
   $('shift').hidden = true;
   setHero(true);
   $('mute').hidden = false;
+  $('music').hidden = false;
+  syncMusic();
 }
 
 function clockIn(): void {
@@ -381,6 +383,18 @@ if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
 $('skipShift').addEventListener('click', () => {
   renderer3d?.skipShift();
   endShift();
+});
+function syncMusic(): void {
+  const on = ambience.started && ambience.musicOn;
+  $('music').setAttribute('aria-pressed', String(on));
+  $('music').textContent = on ? 'Music on' : 'Music off';
+}
+$('music').addEventListener('click', () => {
+  // After "Skip" nothing has started audio yet; this click is allowed to.
+  const on = !(ambience.started && ambience.musicOn);
+  ambience.start();
+  ambience.setMusic(on);
+  syncMusic();
 });
 $('mute').addEventListener('click', () => {
   const muted = !ambience.muted;
