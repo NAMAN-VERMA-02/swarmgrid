@@ -29,7 +29,7 @@ export class CameraRig {
   sim!: Simulation;
   exterior?: Exterior;
   workerMeshes: THREE.InstancedMesh[] = [];
-  headings = new Float32Array(0);
+  headings: Float32Array = new Float32Array(0);
   private scene: THREE.Scene;
   private intro: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
