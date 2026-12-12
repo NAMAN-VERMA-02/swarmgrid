@@ -15,6 +15,9 @@ an order it gets a new one, so the planner never "solves" the problem, it keeps 
 
 ![swarmgrid 3D view: 300 robots carrying blue pods to glowing picking stations on warehouse-10-20-10-2-1](docs/screenshot.jpg)
 
+<!-- TODO: record docs/demo.gif (about 8 s of the overview with the Battery toggle on: pods lifted, carried, a robot charging), then uncomment the line below. -->
+<!-- ![swarmgrid in motion: robots lift blue pods, carry them to picking stations, and one pulls into a charging bay](docs/demo.gif) -->
+
 The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 robots and ~8k rack cells are a handful of draw calls; orbit, zoom, click a robot and *Follow* it) and the original **2D view** for reading the whole map at once.
 
 - **Clock in:** the page opens as your shift. The camera starts at a picker's eye height while robots bring pods to your station, then cranes up to show the whole floor. Warehouse sound (hum, motor whir that follows how many robots move, a chime per delivery) is generated with Web Audio, no audio files.

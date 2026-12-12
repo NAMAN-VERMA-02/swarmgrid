@@ -16,5 +16,5 @@
 - One-way aisle rules, or LaCAM on top of PIBT, for the counterflow starvation.
 - Run planning in a Web Worker so prioritized planning at 1000 robots doesn't drop frames.
 - Two-leg orders (return pods to storage) for a more realistic Kiva model.
-- Add a GIF of the 3D view to the README.
+- Record `docs/demo.gif`; the README already has the commented-out spot and alt text for it.
 - Move planning to a Web Worker before raising the 3D robot cap past 800.
