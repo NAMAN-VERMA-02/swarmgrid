@@ -185,7 +185,7 @@ Prior work and how this repo relates to it: [docs/prior-art.md](docs/prior-art.m
 src/core/   grid, distance cache, PIBT, prioritized, CBS, tasks, deadlock monitor, validator, sim
 bench/      benchmark script (writes results/ and the README table)
 test/       node:test suites
-web/        UI: index.html, main.ts (controls), render3d.ts (three.js floor), render.ts (2D canvas), chart.ts
+web/        UI: index.html, main.ts (controls), render3d.ts (three.js floor, split into world3d, robots3d, camera3d, post3d), render.ts (2D canvas), chart.ts
 maps/       MovingAI warehouse maps (Stern et al., SoCS 2019), unmodified
 ```
 

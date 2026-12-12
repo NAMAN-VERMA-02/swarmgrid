@@ -42,7 +42,6 @@ async function load3d(): Promise<void> {
   try {
     const { Floor3DRenderer } = await import('./render3d.ts');
     renderer3d = new Floor3DRenderer(floor3dCanvas);
-    if (radio('view') === '3d') renderer = renderer3d;
   } catch {
     floorEl.dataset.view = '2d';
     (document.querySelector('input[name="view"][value="2d"]') as HTMLInputElement).checked = true;
@@ -391,6 +390,7 @@ async function boot(): Promise<void> {
   if (renderer3d) {
     renderer3d.waitingForShift = true; // before setSimulation, so it skips the intro swing
     renderer3d.setSimulation(sim);
+    if (radio('view') === '3d') renderer = renderer3d;
     app.classList.add('shifting');
     $('shift').hidden = false;
     setHero(false);
