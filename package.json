@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@types/three": "^0.170.0",
+    "n8ao": "^1.10.3",
     "three": "^0.170.0"
   }
 }

@@ -4,6 +4,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { N8AOPass } from 'n8ao';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { Simulation } from '../src/core/sim.ts';
@@ -38,6 +41,22 @@ const C = {
 const ROBOT_H = 0.26;
 const POD_LEGS = 0.34; // a waiting pod stands this high, so a robot fits under it
 const LIFT = 0.1; // extra height while carried
+
+/** Vignette and fine film grain, applied after tone mapping. */
+const FILM = {
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float time; varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + time) * 43758.5453); }
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      float d = distance(vUv, vec2(0.5));
+      c.rgb *= smoothstep(0.95, 0.35, d) * 0.35 + 0.65;
+      c.rgb += (hash(vUv * 1000.0) - 0.5) * 0.018;
+      gl_FragColor = c;
+    }`,
+};
 
 /** Canvas-drawn texture: blue frame with rows of yellow bins, like a Kiva pod. */
 function podTexture(): THREE.CanvasTexture {
@@ -82,11 +101,12 @@ function rackTexture(): THREE.CanvasTexture {
 }
 
 function podGeometry(): THREE.BufferGeometry {
-  const body = new THREE.BoxGeometry(0.74, 0.78, 0.74);
+  // Non-indexed so it merges with the legs (RoundedBoxGeometry and BoxGeometry differ).
+  const body = new RoundedBoxGeometry(0.74, 0.78, 0.74, 2, 0.04).toNonIndexed();
   body.translate(0, POD_LEGS + 0.39, 0);
   const legs: THREE.BufferGeometry[] = [];
   for (const [x, z] of [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32]]) {
-    const leg = new THREE.BoxGeometry(0.06, POD_LEGS, 0.06);
+    const leg = new THREE.BoxGeometry(0.06, POD_LEGS, 0.06).toNonIndexed();
     leg.translate(x, POD_LEGS / 2, z);
     legs.push(leg);
   }
@@ -102,6 +122,10 @@ export class Floor3DRenderer {
   private controls: OrbitControls;
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
+  private film: ShaderPass;
+  private ao: N8AOPass;
+  private frameTimes: number[] = [];
+  private lastFrame = 0;
   private robotLed!: THREE.InstancedMesh;
   private intro: { from: THREE.Vector3; to: THREE.Vector3; start: number } | null = null;
   private home = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
@@ -149,11 +173,11 @@ export class Floor3DRenderer {
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.3;
+    this.renderer.toneMappingExposure = 1.2;
     this.scene.background = new THREE.Color(C.bg);
     // Soft studio reflections on the glossy floor and robot bodies.
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -162,16 +186,32 @@ export class Floor3DRenderer {
     this.scene.add(this.world);
 
     this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    // N8AO renders the scene plus screen-space ambient occlusion: contact shadows under
+    // robots and pods, darker aisles between racks. This is most of the "real" look.
+    const ao = new N8AOPass(this.scene, this.camera, 1, 1);
+    ao.configuration.aoRadius = 1.6;
+    ao.configuration.distanceFalloff = 0.6;
+    ao.configuration.intensity = 3.2;
+    ao.configuration.gammaCorrection = false; // OutputPass does it
+    ao.configuration.halfRes = true;
+    ao.setQualityMode('Low');
+    this.ao = ao;
+    this.composer.addPass(ao);
     // High threshold: only the emissive bits (status LEDs, station pads, path) glow.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.5, 0.9);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    this.film = new ShaderPass(FILM);
+    this.composer.addPass(this.film);
 
-    this.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x1a222b, 1.0));
-    const sun = new THREE.DirectionalLight(0xffe2bd, 2.4);
+    this.scene.add(new THREE.HemisphereLight(0xb9d4ff, 0x1a222b, 0.65));
+    // Cool rim light from the far side against the warm key: the teal/orange film look.
+    const rim = new THREE.DirectionalLight(0x6fa8ff, 0.9);
+    rim.name = 'rim';
+    this.scene.add(rim);
+    const sun = new THREE.DirectionalLight(0xffd2a0, 2.8);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.bias = -0.0008;
     sun.name = 'sun';
     this.scene.add(sun, sun.target);
@@ -440,6 +480,32 @@ export class Floor3DRenderer {
     }
   }
 
+  /**
+   * Weak GPUs: if the last ~2 s averaged under 30 fps, drop the expensive passes one at a
+   * time (AO, then bloom, then shadows). Never turns them back on within a session.
+   */
+  private adaptQuality(now: number): void {
+    if (this.lastFrame) this.frameTimes.push(now - this.lastFrame);
+    this.lastFrame = now;
+    if (this.frameTimes.length < 45) return;
+    const mean = this.frameTimes.reduce((a, b) => a + b, 0) / this.frameTimes.length;
+    this.frameTimes = [];
+    if (mean < 33) return;
+    if (this.ao.enabled) {
+      // N8AOPass also draws the scene, so swap a plain RenderPass in for it.
+      this.ao.enabled = false;
+      this.composer.removePass(this.ao);
+      this.composer.insertPass(new RenderPass(this.scene, this.camera), 0);
+    }
+    else if (this.bloom.enabled) this.bloom.enabled = false;
+    else if (this.renderer.shadowMap.enabled) {
+      this.renderer.shadowMap.enabled = false;
+      this.scene.traverse((o) => {
+        if (o instanceof THREE.Mesh) (o.material as THREE.Material).needsUpdate = true;
+      });
+    }
+  }
+
   private runIntro(now: number): void {
     if (!this.intro) return;
     const t = Math.min(1, (now - this.intro.start) / 3200);
@@ -466,7 +532,9 @@ export class Floor3DRenderer {
     const { width, height } = grid;
 
     const sun = this.scene.getObjectByName('sun') as THREE.DirectionalLight;
-    sun.position.set(-width * 0.3, Math.max(width, height) * 0.8, height * 0.6);
+    // Low warm key for long shadows across the aisles.
+    sun.position.set(-width * 0.55, Math.max(width, height) * 0.42, height * 0.75);
+    (this.scene.getObjectByName('rim') as THREE.DirectionalLight).position.set(width * 0.6, 25, -height * 0.7);
     const cam = sun.shadow.camera;
     cam.left = -width / 2 - 2;
     cam.right = width / 2 + 2;
@@ -485,7 +553,7 @@ export class Floor3DRenderer {
     for (let z = 0; z <= height; z++) pts.push(-width / 2, 0.003, z - height / 2, width / 2, 0.003, z - height / 2);
     const gridGeo = new THREE.BufferGeometry();
     gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    this.world.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0x9aa8b6, transparent: true, opacity: 0.05 })));
+    this.world.add(new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0x9aa8b6, transparent: true, opacity: 0.03 })));
 
     // Racks (inner blocked cells) and outer walls.
     const racks: number[] = [];
@@ -499,7 +567,7 @@ export class Floor3DRenderer {
     const rackMat = new THREE.MeshStandardMaterial({ map: this.rackTex, roughness: 0.8, metalness: 0.2 });
     const rackTopMat = new THREE.MeshStandardMaterial({ color: 0x33404d, roughness: 0.7 });
     // Side faces get the racking texture, top and bottom a plain colour.
-    const rackMesh = this.instanced(new THREE.BoxGeometry(0.96, 1.5, 0.96).translate(0, 0.75, 0), [rackMat, rackMat, rackTopMat, rackTopMat, rackMat, rackMat], racks.length);
+    const rackMesh = this.instanced(new RoundedBoxGeometry(0.96, 1.5, 0.96, 2, 0.035).translate(0, 0.75, 0), [rackMat, rackMat, rackTopMat, rackTopMat, rackMat, rackMat], racks.length);
     racks.forEach((c, i) => rackMesh.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
     const wallMesh = this.instanced(new THREE.BoxGeometry(1, 0.45, 1).translate(0, 0.225, 0), new THREE.MeshStandardMaterial({ color: C.wall, roughness: 0.95 }), walls.length);
     walls.forEach((c, i) => wallMesh.setMatrixAt(i, this.m.makeTranslation(this.wx(c), 0, this.wz(c))));
@@ -512,7 +580,7 @@ export class Floor3DRenderer {
     const charger = this.instanced(new THREE.BoxGeometry(0.5, 0.9, 0.18).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x2b333c, metalness: 0.5, roughness: 0.4 }), bays.length);
     const chargerLed = this.instanced(new THREE.BoxGeometry(0.3, 0.06, 0.02).translate(0, 0.72, 0.1), new THREE.MeshBasicMaterial({ color: 0x5dff9a, toneMapped: false }), bays.length, false);
     const parked = bays.filter((_, i) => i % 4 === 1);
-    const parkedBody = this.instanced(new THREE.BoxGeometry(0.78, ROBOT_H, 0.78).translate(0, ROBOT_H / 2 + 0.47, 0), new THREE.MeshStandardMaterial({ color: C.robot, roughness: 0.45 }), parked.length);
+    const parkedBody = this.instanced(new RoundedBoxGeometry(0.78, ROBOT_H, 0.78, 3, 0.07).translate(0, ROBOT_H / 2 + 0.47, 0), new THREE.MeshStandardMaterial({ color: C.robot, roughness: 0.45 }), parked.length);
     bays.forEach((x, i) => {
       const bx = x - width / 2 + 0.5;
       const bz = -height / 2 + 0.5;
@@ -558,7 +626,7 @@ export class Floor3DRenderer {
 
     // Robots: body, lift plate, and a dark nose that shows which way it faces.
     const n = this.sim.positions.length;
-    this.robotBody = this.instanced(new THREE.BoxGeometry(0.78, ROBOT_H, 0.78).translate(0, ROBOT_H / 2 + 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 }), n);
+    this.robotBody = this.instanced(new RoundedBoxGeometry(0.78, ROBOT_H, 0.78, 3, 0.07).translate(0, ROBOT_H / 2 + 0.02, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 }), n);
     this.robotBody.setColorAt(0, this.color.set(C.robot)); // allocates instanceColor
     this.robotTop = this.instanced(new THREE.CylinderGeometry(0.27, 0.27, 0.05, 20).translate(0, ROBOT_H + 0.045, 0), new THREE.MeshStandardMaterial({ color: C.robotTop, metalness: 0.6, roughness: 0.4 }), n);
     this.robotNose = this.instanced(new THREE.BoxGeometry(0.5, 0.09, 0.04).translate(0, ROBOT_H / 2 + 0.03, 0.4), new THREE.MeshBasicMaterial({ color: 0x0b0f14 }), n, false);
@@ -686,6 +754,8 @@ export class Floor3DRenderer {
       fog.far = dist * 3.2 + 40;
     }
     this.controls.update();
+    this.film.uniforms.time.value = (now / 1000) % 100; // moving grain, like film
+    this.adaptQuality(now);
     this.composer.render();
   }
 

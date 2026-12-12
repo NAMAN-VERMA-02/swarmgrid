@@ -19,6 +19,10 @@ The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 r
 
 - **Clock in:** the page opens as your shift. The camera starts at a picker's eye height while robots bring pods to your station, then cranes up to show the whole floor. Warehouse sound (hum, motor whir that follows how many robots move, a chime per delivery) is generated with Web Audio, no audio files.
 - **Points of view:** Overview, Picker (stand at a station), Robot (chase camera on one robot), Inspector (walk the catwalk), Visitor (start on the road, pass the loading docks, fly over the roof and in).
+- **Look:** screen-space ambient occlusion (N8AO), bloom on the status lights, ACES tone mapping, a warm key and cool rim light, and light film grain. On a weak GPU the page drops AO, then bloom, then shadows until it holds about 30 fps.
+
+  ![Picker's view: robots bring blue pods to your station](docs/picker-view.jpg)
+
 - **Secrets:** five hidden things to click in the 3D world, each with a bit of lore about "The Hive".
 - The building shell, road, trucks, catwalk and charging bays are scenery. The simulation itself has no battery model, and the 3D view only draws what the planner decides.
 
