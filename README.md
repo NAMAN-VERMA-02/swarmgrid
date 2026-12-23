@@ -4,7 +4,9 @@ Hundreds of warehouse robots fetch shelf pods and carry them to picking stations
 without ever colliding. This is **lifelong multi-agent path finding**: as soon as a robot finishes
 an order it gets a new one, so the planner never "solves" the problem, it keeps it flowing.
 
-- **PIBT** is the real-time default: 500 robots in **1.48 ms per step** (mean, p95 2.88 ms).
+- **PIBT** is the real-time default: 500 robots in **3.4 ms per step** (mean, p95 7.6 ms).
+  It never collides, but above ~300 robots on the tightest map it starves some robots
+  (see [Results](#results)).
 - **Windowed prioritized planning** is the baseline, and **windowed CBS** handles small fleets.
 - An **order-assignment layer** decides which robot takes which pod, and a **deadlock monitor**
   finds wait-for cycles and breaks them with detours.
@@ -15,8 +17,6 @@ an order it gets a new one, so the planner never "solves" the problem, it keeps 
 
 ![swarmgrid 3D view: 300 robots carrying blue pods to glowing picking stations on warehouse-10-20-10-2-1](docs/screenshot.jpg)
 
-<!-- TODO: record docs/demo.gif (about 8 s of the overview with the Battery toggle on: pods lifted, carried, a robot charging), then uncomment the line below. -->
-<!-- ![swarmgrid in motion: robots lift blue pods, carry them to picking stations, and one pulls into a charging bay](docs/demo.gif) -->
 
 The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 robots and ~8k rack cells are a handful of draw calls; orbit, zoom, click a robot and *Follow* it) and the original **2D view** for reading the whole map at once.
 
@@ -32,7 +32,7 @@ The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 r
 ```bash
 npm install
 npm run dev        # UI at http://localhost:5173
-npm test           # 22 tests, including dense conflict checks for all three solvers
+npm test           # 28 tests, including dense conflict checks for all three solvers
 npm run bench      # full benchmark (~10 min); rewrites results/ and the table below
 node bench/run.ts --quick   # 1-minute smoke run
 ```
@@ -58,7 +58,7 @@ flowchart LR
     PIBT & PP & CBS -->|next positions| V[assertValidStep<br/>no vertex / edge conflicts]
     V --> S[(Simulation state)]
     S --> T
-    S --> UI[Canvas renderer<br/>interpolated motion + trails]
+    S --> UI[Browser UI<br/>three.js 3D + 2D canvas]
 ```
 
 Each timestep runs one loop:
@@ -88,9 +88,10 @@ Each timestep runs one loop:
 
 ### Why TypeScript, not Rust→WASM
 
-The brief asked for 500 robots in real time and for me to justify the language with a measurement.
-PIBT steps 500 robots in **1.48 ms** (mean, p95 2.88 ms) on a laptop i3-1215U, and 1000 robots
-on the 170×84 map in 2.84 ms: under a fifth of a 16 ms frame. WASM would mainly speed up the
+I wanted 500 robots in real time, and picked the language by measuring instead of guessing.
+PIBT steps 500 robots in **3.4 ms** (mean, p95 7.6 ms) on a laptop i3-1215U, and 1000 robots
+on the 170×84 map in 4.2 ms: about a quarter of a 16 ms frame. (Timings vary about 2× between
+runs on this laptop; an earlier run measured 1.5 ms for the 500-robot case.) WASM would mainly speed up the
 prioritized baseline, and it would cost a second toolchain plus a JS↔WASM copy of all positions
 every step. One language also means the same code runs in the tests, the benchmark and the browser.
 
@@ -112,51 +113,49 @@ station at least once every 1.5 × (width + height) steps; a local deadlock or s
 "All-wait steps" = share of steps where the planner gave up and held everyone still.
 
 <!-- results:start -->
-> **Pending re-run.** The success bar was tightened from 3 × to 1.5 × (width + height). The table below is still from the 3 × run, so its Success column is too generous; `npm run bench` replaces this whole block, note included.
-
-_Measured 2026-12-09 on 12th Gen Intel(R) Core(TM) i3-1215U · Node v24.13.0 · 1000 steps × 3 seed(s) per row · timing excludes the first 100 steps._
+_Measured 2026-12-12 on 12th Gen Intel(R) Core(TM) i3-1215U · Node v24.13.0 · 1000 steps × 3 seed(s) per row · timing excludes the first 100 steps._
 
 **Scaling on warehouse-10-20-10-2-1 (161×63)**
 
 | Map | Algorithm | Robots | Throughput (deliveries / 1000 steps) | ms / step (mean) | ms / step (p95) | Success | All-wait steps | Deadlock cycles found |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| warehouse-10-20-10-2-1 | PIBT | 50 | 351.3 | 0.27 | 0.70 | 100% | 0.0% | 0 |
-| warehouse-10-20-10-2-1 | PIBT | 100 | 740.3 | 0.39 | 0.91 | 100% | 0.0% | 5 |
-| warehouse-10-20-10-2-1 | PIBT | 200 | 1298.3 | 0.71 | 1.61 | 100% | 0.0% | 15 |
-| warehouse-10-20-10-2-1 | PIBT | 300 | 1855.0 | 1.00 | 2.11 | 100% | 0.0% | 69 |
-| warehouse-10-20-10-2-1 | PIBT | 400 | 2423.3 | 1.38 | 2.63 | 100% | 0.0% | 143 |
-| warehouse-10-20-10-2-1 | PIBT | 500 | 2800.0 | 1.48 | 2.88 | 100% | 0.0% | 268 |
-| warehouse-10-20-10-2-1 | Prioritized (w=8) | 50 | 368.0 | 0.36 | 0.76 | 100% | 0.0% | 0 |
-| warehouse-10-20-10-2-1 | Prioritized (w=8) | 100 | 759.7 | 0.86 | 1.56 | 100% | 0.0% | 1 |
-| warehouse-10-20-10-2-1 | Prioritized (w=8) | 200 | 1400.3 | 2.11 | 3.94 | 100% | 0.0% | 3 |
-| warehouse-10-20-10-2-1 | Prioritized (w=8) | 300 | 2020.7 | 3.51 | 6.62 | 100% | 3.0% | 15 |
-| warehouse-10-20-10-2-1 | Prioritized (w=8) | 400 | 2251.3 | 5.59 | 9.97 | 100% | 19.3% | 46 |
-| warehouse-10-20-10-2-1 | Prioritized (w=8) | 500 | 1939.3 | 4.67 | 7.93 | 100% | 41.7% | 172 |
-| warehouse-10-20-10-2-1 | CBS (w=8) | 5 | 40.3 | 0.07 | 0.14 | 100% | 0.0% | 0 |
-| warehouse-10-20-10-2-1 | CBS (w=8) | 10 | 84.3 | 0.06 | 0.13 | 100% | 0.0% | 0 |
-| warehouse-10-20-10-2-1 | CBS (w=8) | 20 | 150.7 | 0.17 | 0.40 | 100% | 0.0% | 0 |
-| warehouse-10-20-10-2-1 | CBS (w=8) | 30 | 201.3 | 0.35 | 1.34 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-1 | PIBT | 50 | 351.3 | 0.45 | 1.11 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-1 | PIBT | 100 | 740.3 | 0.42 | 1.01 | 100% | 0.0% | 5 |
+| warehouse-10-20-10-2-1 | PIBT | 200 | 1298.3 | 1.12 | 2.26 | 67% | 0.0% | 15 |
+| warehouse-10-20-10-2-1 | PIBT | 300 | 1855.0 | 1.63 | 3.38 | 0% | 0.0% | 69 |
+| warehouse-10-20-10-2-1 | PIBT | 400 | 2423.3 | 2.43 | 4.57 | 0% | 0.0% | 143 |
+| warehouse-10-20-10-2-1 | PIBT | 500 | 2800.0 | 3.38 | 7.61 | 0% | 0.0% | 268 |
+| warehouse-10-20-10-2-1 | Prioritized (w=8) | 50 | 368.0 | 0.98 | 2.46 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-1 | Prioritized (w=8) | 100 | 759.7 | 1.61 | 3.39 | 100% | 0.0% | 1 |
+| warehouse-10-20-10-2-1 | Prioritized (w=8) | 200 | 1400.3 | 3.03 | 6.31 | 100% | 0.0% | 3 |
+| warehouse-10-20-10-2-1 | Prioritized (w=8) | 300 | 2020.7 | 2.96 | 5.66 | 100% | 3.0% | 15 |
+| warehouse-10-20-10-2-1 | Prioritized (w=8) | 400 | 2251.3 | 5.29 | 10.64 | 0% | 19.3% | 46 |
+| warehouse-10-20-10-2-1 | Prioritized (w=8) | 500 | 1939.3 | 6.01 | 10.32 | 0% | 41.7% | 172 |
+| warehouse-10-20-10-2-1 | CBS (w=8) | 5 | 40.3 | 0.17 | 0.31 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-1 | CBS (w=8) | 10 | 84.3 | 0.12 | 0.24 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-1 | CBS (w=8) | 20 | 150.7 | 0.35 | 0.81 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-1 | CBS (w=8) | 30 | 201.3 | 0.65 | 2.42 | 100% | 0.0% | 0 |
 
 **Larger MovingAI warehouses**
 
 | Map | Algorithm | Robots | Throughput (deliveries / 1000 steps) | ms / step (mean) | ms / step (p95) | Success | All-wait steps | Deadlock cycles found |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| warehouse-10-20-10-2-2 | PIBT | 500 | 3683.3 | 0.82 | 1.36 | 100% | 0.0% | 0 |
-| warehouse-10-20-10-2-2 | PIBT | 1000 | 7070.0 | 2.84 | 4.88 | 100% | 0.0% | 1 |
-| warehouse-10-20-10-2-2 | Prioritized (w=8) | 500 | 3895.7 | 3.84 | 5.77 | 100% | 0.0% | 0 |
-| warehouse-10-20-10-2-2 | Prioritized (w=8) | 1000 | 7789.7 | 14.41 | 28.41 | 100% | 0.1% | 0 |
-| warehouse-20-40-10-2-1 | PIBT | 500 | 1850.3 | 3.01 | 6.32 | 100% | 0.0% | 25 |
-| warehouse-20-40-10-2-1 | PIBT | 1000 | 3275.7 | 5.60 | 10.83 | 100% | 0.0% | 226 |
-| warehouse-20-40-10-2-1 | Prioritized (w=8) | 500 | 1980.3 | 3.43 | 6.76 | 100% | 0.3% | 4 |
-| warehouse-20-40-10-2-1 | Prioritized (w=8) | 1000 | 2751.3 | 11.30 | 20.78 | 100% | 26.8% | 109 |
+| warehouse-10-20-10-2-2 | PIBT | 500 | 3683.3 | 1.47 | 2.53 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-2 | PIBT | 1000 | 7070.0 | 4.21 | 6.92 | 100% | 0.0% | 1 |
+| warehouse-10-20-10-2-2 | Prioritized (w=8) | 500 | 3895.7 | 4.54 | 7.61 | 100% | 0.0% | 0 |
+| warehouse-10-20-10-2-2 | Prioritized (w=8) | 1000 | 7789.7 | 11.43 | 19.47 | 100% | 0.1% | 0 |
+| warehouse-20-40-10-2-1 | PIBT | 500 | 1850.3 | 1.77 | 3.59 | 100% | 0.0% | 25 |
+| warehouse-20-40-10-2-1 | PIBT | 1000 | 3275.7 | 5.09 | 10.17 | 100% | 0.0% | 226 |
+| warehouse-20-40-10-2-1 | Prioritized (w=8) | 500 | 1980.3 | 4.96 | 8.90 | 100% | 0.3% | 4 |
+| warehouse-20-40-10-2-1 | Prioritized (w=8) | 1000 | 2751.3 | 31.03 | 85.34 | 33% | 26.8% | 109 |
 
 **Ablations at 300 robots on warehouse-10-20-10-2-1**
 
 | Algorithm | Variant | Throughput | Longest gap (steps) | Success |
 |---|---|---:|---:|---:|
-| PIBT | nearest assignment + recovery (default) | 1855.0 | 453 | 100% |
-| PIBT | FIFO assignment | 1227.7 | 495 | 100% |
-| PIBT | no deadlock recovery | 1866.7 | 405 | 100% |
+| PIBT | nearest assignment + recovery (default) | 1855.0 | 453 | 0% |
+| PIBT | FIFO assignment | 1227.7 | 495 | 0% |
+| PIBT | no deadlock recovery | 1866.7 | 405 | 0% |
 | Prioritized (w=8) | nearest assignment + recovery (default) | 2020.7 | 293 | 100% |
 | Prioritized (w=8) | FIFO assignment | 1383.7 | 315 | 100% |
 | Prioritized (w=8) | no deadlock recovery | 2021.0 | 271 | 100% |
@@ -164,11 +163,18 @@ _Measured 2026-12-09 on 12th Gen Intel(R) Core(TM) i3-1215U · Node v24.13.0 · 
 
 ### What the numbers say
 
-- **PIBT scales; prioritized planning peaks and falls.** On the 161×63 map, prioritized planning
-  is slightly ahead up to 300 robots (2021 vs 1855 deliveries per 1000 steps), because it plans 8
-  steps ahead. At 400 robots it already gives up on 19% of steps, and at 500 on 42%, where its
-  throughput drops below PIBT's (1939 vs 2800). On the roomier 170×84 map it stays ahead even at
-  1000 robots, but at 14.4 ms per step against PIBT's 2.8 ms.
+- **PIBT keeps throughput rising, but starves robots when the floor is tight.** On the 161×63 map
+  PIBT's throughput climbs all the way to 500 robots (2800 deliveries per 1000 steps), yet from
+  300 robots up it fails the success bar in every seed: some robot goes longer than
+  1.5 × (width + height) = 336 steps without reaching a pickup or station (453 steps at 300).
+  These are robots shoved back out of one-wide aisles by oncoming traffic. PIBT only promises
+  that each robot reaches its goal *eventually*, and here "eventually" is too long.
+- **Prioritized planning is fairer up to 300 robots, then collapses.** It is slightly ahead on
+  throughput up to 300 robots (2021 vs 1855) and passes the bar there. At 400 robots it gives up
+  on 19% of steps and at 500 on 42%, where both its throughput (1939 vs 2800) and its success
+  fall. On the roomier 170×84 map it stays ahead even at 1000 robots, at 11.4 ms per step against
+  PIBT's 4.2 ms. On the 20-40 map at 1000 robots it gives up on 27% of steps, fails 2 of 3 seeds
+  and hits 85 ms p95, which is past real time.
 - **Assignment matters as much as the planner.** Nearest-first matching instead of FIFO raises
   throughput by 51% for PIBT (1855 vs 1228) and 46% for prioritized planning.
 - **The deadlock monitor does not raise throughput here.** With and without it, results are within
@@ -176,10 +182,9 @@ _Measured 2026-12-09 on 12th Gen Intel(R) Core(TM) i3-1215U · Node v24.13.0 · 
   and in prioritized planning, restarts with promotion do the same. The cycles it reports are
   mostly queues at busy stations that clear on their own. I kept it because it makes jams visible in the
   UI (detouring robots turn violet), but I'm not claiming a gain the data doesn't show.
-- **Success was 100% everywhere under the old 3 × bar, so it was too loose.** The worst per-robot
-  gap was 675 steps (prioritized, 1000 robots, large map). In the UI you can still watch
-  individual robots get pushed back out of one-wide aisles by oncoming traffic for a few hundred
-  steps. The bar is now 1.5 ×; the table above has not been re-run on it yet.
+- **The success bar now means something.** Under the old 3 × bar every row passed. At 1.5 × the
+  PIBT starvation above shows up, and the obvious next step is a fix for it, such as LaCAM
+  on top of PIBT, or an aging term that guarantees a robot's turn after N steps.
 - CBS is exact but only practical for small fleets; its numbers are for scale, not comparison.
 
 Prior work and how this repo relates to it: [docs/prior-art.md](docs/prior-art.md).
