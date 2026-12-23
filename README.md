@@ -209,3 +209,7 @@ maps/       MovingAI warehouse maps (Stern et al., SoCS 2019), unmodified
 
 Maps: MovingAI MAPF benchmark, https://movingai.com/benchmarks/mapf/index.html, from R. Stern et al.,
 "Multi-Agent Pathfinding: Definitions, Variants, and Benchmarks," SoCS 2019.
+
+## License
+
+[MIT](LICENSE). The maps in `maps/` come from the MovingAI benchmark, see [maps/README.md](maps/README.md).
