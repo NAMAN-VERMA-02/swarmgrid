@@ -3,7 +3,7 @@ import { CBSPlanner } from './cbs.ts';
 import { DeadlockMonitor } from './deadlock.ts';
 import { DistanceCache } from './distance.ts';
 import type { Grid } from './grid.ts';
-import { blockCell, freeCells } from './grid.ts';
+import { blockCell, clearCell, freeCells } from './grid.ts';
 import type { Layout } from './layout.ts';
 import { warehouseLayout } from './layout.ts';
 import { PIBTPlanner } from './pibt.ts';
@@ -61,14 +61,16 @@ export class Simulation {
   readonly battery: Float64Array;
   readonly power: Batteries | null;
   private rng: Rng;
+  private buriedPods = new Set<number>(); // storage spots under a dropped obstacle
 
-  constructor(grid: Grid, options: SimOptions) {
+  /** `layout` says where pods and stations are; left out, it is read off the map. */
+  constructor(grid: Grid, options: SimOptions, layout: Layout = warehouseLayout(grid)) {
     this.options = { assignment: 'nearest', seed: 1, window: 8, recovery: true, battery: false, human: false, ...options };
     if (this.options.human && this.options.algorithm !== 'pibt') throw new Error('only PIBT can plan around a human driver');
     const { robots, seed } = this.options;
     this.grid = grid;
     this.rng = makeRng(seed);
-    this.layout = warehouseLayout(grid);
+    this.layout = layout;
     this.bays = chargingBays(grid, this.layout.stations);
     if (this.options.battery) {
       // A bay is not a storage spot, or robots would queue to charge under a pod.
@@ -161,8 +163,19 @@ export class Simulation {
     if (this.power && this.bays.includes(cell)) return 'that is a charging bay';
     blockCell(this.grid, cell);
     this.droppedObstacles.push(cell);
+    if (this.layout.pods.includes(cell)) this.buriedPods.add(cell);
     this.tasks.removeCell(cell);
     return null;
+  }
+
+  /** Takes a dropped obstacle away again. Walls that belong to the map stay. */
+  removeObstacle(cell: number): boolean {
+    const at = this.droppedObstacles.indexOf(cell);
+    if (at < 0) return false;
+    this.droppedObstacles.splice(at, 1);
+    clearCell(this.grid, cell);
+    if (this.buriedPods.delete(cell)) this.layout.pods.push(cell);
+    return true;
   }
 }
 

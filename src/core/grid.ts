@@ -111,3 +111,10 @@ export function blockCell(grid: Grid, cell: number): void {
   rebuildNeighbors(grid);
   grid.version++;
 }
+
+/** Undoes blockCell: the wall is gone and the cell can be driven on again. */
+export function clearCell(grid: Grid, cell: number): void {
+  grid.free[cell] = 1;
+  rebuildNeighbors(grid);
+  grid.version++;
+}

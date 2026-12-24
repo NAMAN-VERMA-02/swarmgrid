@@ -4,6 +4,7 @@ import { DeadlockMonitor } from '../src/core/deadlock.ts';
 import { DistanceCache, UNREACHABLE, bfsFrom } from '../src/core/distance.ts';
 import { cellAt, gridFromRows, parseMovingAIMap } from '../src/core/grid.ts';
 import { warehouseLayout } from '../src/core/layout.ts';
+import { Simulation } from '../src/core/sim.ts';
 import { Reservations, SpaceTimeSearch } from '../src/core/spacetime.ts';
 import { assertValidStep } from '../src/core/validate.ts';
 import { MINI_WAREHOUSE, loadMap } from './helpers.ts';
@@ -87,4 +88,20 @@ test('layout finds pods next to shelves and stations on the outer columns', () =
   assert.ok(!pods.includes(cellAt(grid, 1, 1)));
   assert.ok(stations.length > 0);
   for (const s of stations) assert.ok([1, 14].includes(s % grid.width));
+});
+
+test('a dropped obstacle can be taken away again, a wall of the map cannot', () => {
+  const grid = gridFromRows(['......', '.@@@@.', '......']);
+  const sim = new Simulation(grid, { robots: 1, algorithm: 'pibt' });
+  const cell = cellAt(grid, 2, sim.positions[0] < 6 ? 2 : 0); // a storage spot nobody stands on
+  assert.ok(sim.layout.pods.includes(cell));
+  assert.equal(sim.addObstacle(cell), null);
+  assert.ok(!sim.layout.pods.includes(cell));
+  assert.equal(sim.dist.get(cellAt(grid, 0, 1))[cell], UNREACHABLE);
+  assert.equal(sim.removeObstacle(cell), true);
+  assert.ok(sim.layout.pods.includes(cell));
+  assert.ok(sim.dist.get(cellAt(grid, 0, 1))[cell] < UNREACHABLE);
+  assert.equal(sim.removeObstacle(cell), false);
+  assert.equal(sim.removeObstacle(cellAt(grid, 1, 1)), false);
+  assert.equal(grid.free[cellAt(grid, 1, 1)], 0);
 });
