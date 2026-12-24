@@ -1,8 +1,13 @@
 # swarmgrid
 
-Hundreds of warehouse robots fetch shelf pods and carry them to picking stations, Kiva-style,
-without ever colliding. This is **lifelong multi-agent path finding**: as soon as a robot finishes
-an order it gets a new one, so the planner never "solves" the problem, it keeps it flowing.
+**[Try to make them crash](https://naman-verma-02.github.io/swarmgrid/).** You drive one red robot into a crowd of
+130 warehouse robots (100 on a phone). You have 30 seconds, crates to drop in their way, and no chance.
+
+![The game: the red robot has left a red line across the floor, crosses mark where it drove at somebody, and three robots say "nope", "excuse me" and "whoa"](docs/screenshot.jpg)
+
+Under the game is **lifelong multi-agent path finding**: hundreds of robots fetch shelf pods and carry them to
+picking stations, Kiva-style. As soon as a robot finishes an order it gets a new one, so the planner never "solves"
+the problem, it keeps it flowing.
 
 - **PIBT** is the real-time default: 500 robots in **3.4 ms per step** (mean, p95 7.6 ms).
   It never collides, but above ~300 robots on the tightest map it starves some robots
@@ -13,12 +18,34 @@ an order it gets a new one, so the planner never "solves" the problem, it keeps 
 - Every step is checked: a vertex or edge conflict throws. Benchmarks ran 1000 steps × 3 seeds
   per row on the MovingAI warehouse maps with zero conflicts.
 
-**Live demo:** https://naman-verma-02.github.io/swarmgrid/ (everything runs in your browser)
+## The game
 
-![swarmgrid 3D view: 300 robots carrying blue pods to glowing picking stations on warehouse-10-20-10-2-1](docs/screenshot.jpg)
+Everything runs in your browser; there is no server.
 
+- **How they get away:** the planner sees your move in the same step as everybody else's. It knows where you are going
+  as you go there, which a real robot facing a real person would not. It plans you first; the robot in your way gets
+  your right of way, moves before you, and pushes the next one along if it has to (PIBT's priority inheritance). If
+  nobody can make room, your own robot is held back.
+- **The 0 on the floor is a real count.** Every step goes through the same check as the benchmarks: two robots in one
+  square, or two swapping places, throws, and the game counts that as a crash and paints the new number. The tests
+  play six rounds on both floors with crates falling and have not seen one.
+- **They do not touch on the screen either.** When a robot drives into a square another one is just leaving round the
+  corner, their middles come within 0.707 squares. So the robots are round and 0.70 wide.
+- The words are paint on the floor, and the crowd rolls on the next ones as it drives. Your own route stays as a red
+  line, with a cross for every try (at most one a second per robot).
+- Mouse, finger, arrow keys or W A S D; click, tap or Space drops a crate; P pauses. The next round has 40 more
+  robots, up to 310.
+- The game hands out orders first come, first served, because that sends robots right across the middle.
+  Nearest-first delivers more (see [Results](#results)) but leaves the middle empty.
+- **Without WebGL the same game runs on a 2D canvas**, with pictures of the same robots. If the browser takes 3D away
+  in the middle of a round, the round goes on in 2D and returns to 3D when it can. With reduced motion switched on,
+  the camera stands still and nothing hops.
 
-The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 robots and ~8k rack cells are a handful of draw calls; orbit, zoom, click a robot and *Follow* it) and the original **2D view** for reading the whole map at once.
+## The full simulation
+
+[Open it](https://naman-verma-02.github.io/swarmgrid/lab.html) to compare the three planners on the MovingAI maps, with up to 800 robots.
+
+It has a **3D view** (three.js: one instanced mesh per object type, so 800 robots and ~8k rack cells are a handful of draw calls; orbit, zoom, click a robot and *Follow* it) and the original **2D view** for reading the whole map at once.
 
 - **Clock in:** the page opens as your shift. The camera starts at a picker's eye height while robots bring pods to your station, then cranes up to show the whole floor. Warehouse sound (hum, motor whir that follows how many robots move, a chime per delivery) and calm background music (slow pad chords with sparse music-box notes in a long reverb, toggled by *Music*) are all generated with Web Audio, no audio files.
 - **Points of view:** Overview, Picker (stand at a station), Robot (chase camera on one robot), Inspector (walk the catwalk), Visitor (start on the road, pass the loading docks, fly over the roof and in).
@@ -31,16 +58,16 @@ The UI has a **3D view** (three.js: one instanced mesh per object type, so 800 r
 
 ```bash
 npm install
-npm run dev        # UI at http://localhost:5173
-npm test           # 28 tests, including dense conflict checks for all three solvers
+npm run dev        # the game at http://localhost:5173, the full simulation at /lab.html
+npm test           # 42 tests, including dense conflict checks for all three solvers
 npm run bench      # full benchmark (~10 min); rewrites results/ and the table below
 node bench/run.ts --quick   # 1-minute smoke run
 ```
 
 Needs Node 23.6 or newer (it runs the TypeScript directly, no build step).
 
-**In the UI:** drag the robot slider, switch PIBT / Prioritized / CBS, click a robot to follow it
-and see its planned route, or pick "Drop obstacle" and click aisle cells to wall them off. Robots
+**In the full simulation:** drag the robot slider, switch PIBT / Prioritized / CBS, click a robot to follow it
+and see its planned route, or pick "Drop a wall" and click aisle cells to wall them off. Robots
 reroute on the next step; orders that became unreachable are cancelled. Space pauses, Esc deselects.
 
 ## How it works
@@ -195,7 +222,9 @@ Prior work and how this repo relates to it: [docs/prior-art.md](docs/prior-art.m
 src/core/   grid, distance cache, PIBT, prioritized, CBS, tasks, deadlock monitor, validator, sim
 bench/      benchmark script (writes results/ and the README table)
 test/       node:test suites
-web/        UI: index.html, main.ts (controls), render3d.ts (three.js floor, split into world3d, robots3d, camera3d, post3d), render.ts (2D canvas), chart.ts
+web/game/   the game (index.html): rules.ts (no screen code), paint.ts (words on the floor), motion.ts, view3d.ts + models.ts, view2d.ts
+            sprites.webp is photographed from models.ts by bake.html; run it again after changing a model
+web/        the full simulation (lab.html): main.ts (controls), render3d.ts (three.js floor, split into world3d, robots3d, camera3d, post3d), render.ts (2D canvas), chart.ts
 maps/       MovingAI warehouse maps (Stern et al., SoCS 2019), unmodified
 ```
 
