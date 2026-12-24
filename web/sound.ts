@@ -165,6 +165,34 @@ export class Ambience {
     }
   }
 
+  /** A startled robot: a quick chirp up. Every robot has its own pitch. */
+  squeak(robot: number): void {
+    const pitch = 780 + (robot % 7) * 95;
+    this.blip('triangle', pitch, pitch * 1.9, 0.13, 0.07);
+  }
+
+  /** Something heavy lands on the floor. */
+  thud(): void {
+    this.blip('sine', 130, 42, 0.2, 0.32);
+  }
+
+  private blip(type: OscillatorType, from: number, to: number, seconds: number, level: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(from, t);
+    o.frequency.exponentialRampToValueAtTime(to, t + seconds);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(level, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + seconds + 0.02);
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.ctx) this.master.gain.setTargetAtTime(muted ? 0 : 0.9, this.ctx.currentTime, 0.2);
