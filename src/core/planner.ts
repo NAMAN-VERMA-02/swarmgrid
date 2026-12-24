@@ -10,6 +10,8 @@ export interface PlanContext {
   goals: Int32Array; // cell each robot is heading to right now (may be a temporary detour)
   taskGoals?: Int32Array; // the real order goals; priorities reset only on reaching these
   rng: Rng;
+  /** A robot somebody drives by hand, and the cell they are steering at (its own cell = stand still). Only PIBT supports it. */
+  human?: { robot: number; want: number };
 }
 
 /**

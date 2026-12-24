@@ -47,6 +47,8 @@ export class PIBTPlanner implements Planner {
     this.next.fill(NONE);
     for (let i = 0; i < positions.length; i++) this.occupiedNow[positions[i]] = i;
 
+    // The human goes first and the others plan around it: the planner can't talk them out of a move, only make room for it.
+    if (ctx.human) this.push(ctx.human.robot, NONE, 0);
     for (const agent of byPriority(this.priority)) {
       if (this.next[agent] === NONE) this.push(agent, NONE, 0);
     }
@@ -85,7 +87,12 @@ export class PIBTPlanner implements Planner {
 
   /** Fills the scratch buffer with neighbors + "wait", best first. Returns how many. */
   private rankCandidates(agent: number, here: number, depth: number): number {
-    const { grid, rng } = this.ctx;
+    const { grid, rng, human } = this.ctx;
+    if (human?.robot === agent) {
+      this.candidates[depth][0] = human.want;
+      this.candidates[depth][1] = here;
+      return human.want === here ? 1 : 2;
+    }
     const dist = this.goalDist[agent];
     const cells = this.candidates[depth];
     const keys = this.candidateKeys[depth];

@@ -25,6 +25,7 @@ export interface SimOptions {
   window?: number; // planning horizon for PP and CBS
   recovery?: boolean; // deadlock detection + detours
   battery?: boolean; // robots drain, run low and recharge at bays (off by default, so benchmarks stay comparable)
+  human?: boolean; // robot 0 takes no orders and is steered by hand (PIBT only)
 }
 
 /**
@@ -47,6 +48,13 @@ export class Simulation {
   lastStepMs = 0;
   lastPlanMs = 0;
   droppedObstacles: number[] = [];
+  /** With `human` on: which way robot 0 is being steered (an index into the grid's four neighbors), or -1 to stand still. */
+  steer = -1;
+  /** How often the human drove at a cell another robot was standing on, and who stood there the last time. */
+  rams = 0;
+  lastRammed = -1;
+  /** True if nobody could make room this step, so the human's robot was held back. */
+  heldBack = false;
   /** Charging bays along the north edge. Drawn always; only used by robots when `battery` is on. */
   readonly bays: number[];
   /** Battery level per robot, 0..1. Stays at 1 when the battery option is off. */
@@ -55,7 +63,8 @@ export class Simulation {
   private rng: Rng;
 
   constructor(grid: Grid, options: SimOptions) {
-    this.options = { assignment: 'nearest', seed: 1, window: 8, recovery: true, battery: false, ...options };
+    this.options = { assignment: 'nearest', seed: 1, window: 8, recovery: true, battery: false, human: false, ...options };
+    if (this.options.human && this.options.algorithm !== 'pibt') throw new Error('only PIBT can plan around a human driver');
     const { robots, seed } = this.options;
     this.grid = grid;
     this.rng = makeRng(seed);
@@ -85,14 +94,16 @@ export class Simulation {
 
   step(): void {
     const started = performance.now();
-    this.taskGoals = this.tasks.update(this.stepCount, this.positions, this.dist, this.power?.needsCharge);
+    this.taskGoals = this.tasks.update(this.stepCount, this.positions, this.dist, this.skipOrders());
     this.power?.route(this.positions, this.dist, this.tasks, this.taskGoals);
     this.goals = this.options.recovery
       ? this.monitor.update(this.stepCount, this.grid, this.positions, this.taskGoals, this.dist, this.rng)
       : this.taskGoals;
 
     const planStarted = performance.now();
-    const next = this.planner.plan(this.context());
+    const human = this.humanMove();
+    const next = this.planner.plan({ ...this.context(), human });
+    this.heldBack = !!human && next[0] !== human.want;
     this.lastPlanMs = performance.now() - planStarted;
 
     assertValidStep(this.grid, this.positions, next);
@@ -101,6 +112,27 @@ export class Simulation {
     this.power?.afterStep(this.previous, this.positions, this.tasks);
     this.stepCount++;
     this.lastStepMs = performance.now() - started;
+  }
+
+  /** Robots that must not get a new order: the ones that need charging, and the one a human drives. */
+  private skipOrders(): Uint8Array | undefined {
+    if (!this.options.human) return this.power?.needsCharge;
+    const skip = this.power ? this.power.needsCharge.slice() : new Uint8Array(this.positions.length);
+    skip[0] = 1;
+    return skip;
+  }
+
+  private humanMove(): PlanContext['human'] {
+    if (!this.options.human) return undefined;
+    const here = this.positions[0];
+    const ahead = this.steer < 0 ? -1 : this.grid.neighbors[here * 4 + this.steer];
+    const want = ahead < 0 ? here : ahead; // steering into a wall is standing still
+    const rammed = want === here ? -1 : this.positions.indexOf(want);
+    if (rammed >= 0) {
+      this.rams++;
+      this.lastRammed = rammed;
+    }
+    return { robot: 0, want };
   }
 
   context(): PlanContext {
